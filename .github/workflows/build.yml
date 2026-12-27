@@ -1,0 +1,56 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      # Always this Perigree, so that a newer one can't change anything here by surprise.
+      PERIGREE: v0.60.0
+    steps:
+      - uses: actions/checkout@v5
+      - name: Get Perigree
+        run: |
+          mkdir -p bin
+          if ! curl -fsSL --retry 3 -o bin/perigree \
+            "https://github.com/courier-iot/Perigree/releases/download/$PERIGREE/perigree-linux-x64"; then
+            echo "::error::I can't get Perigree $PERIGREE. Its repo has to be public and have that release; then run this again."
+            exit 1
+          fi
+          chmod +x bin/perigree
+          bin/perigree version
+      - name: Check everything
+        run: |
+          bin/perigree check app/main.peri
+          for one in core doctor_moon house_server shield; do bin/perigree check "crew/$one.peri"; done
+          for one in crew/*.sh linux/mint-viewer; do sh -n "$one"; done
+      - name: Make the package
+        run: bash linux/pack.sh bin/perigree out
+      - name: Try to install it
+        run: |
+          sudo apt-get install -y ./out/*.deb
+          test -x /opt/mint-viewer/viewer
+          HOME=$RUNNER_TEMP sh /opt/mint-viewer/crew/probe.sh | grep -q "state none"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: MintViewer
+          path: out
+      - name: Release
+        run: |
+          tag="v$(tr -d '[:space:]' < version.txt)"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "$tag was released before"
+          else
+            gh release create "$tag" out/*.deb --title "$tag" --notes "" --target "$GITHUB_SHA"
+          fi

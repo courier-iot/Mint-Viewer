@@ -1,0 +1,8 @@
+out/
+bin/
+*.deb
+pack/version.txt
+crew/core
+crew/doctor_moon
+crew/house_server
+crew/shield

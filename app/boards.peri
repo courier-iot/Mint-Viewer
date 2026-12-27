@@ -1,0 +1,615 @@
+// The boards in the same network: what they write, and the numbers that they show. This is the example Board
+// viewer of Stellar Forge, laid out for the window of a computer.
+use "look.peri"
+dock canvas, near, clock, files, phone
+
+shape Line {
+  run: whole
+  number: whole
+  at: whole
+  words: text
+}
+
+shape Board {
+  name: text
+  address: text
+  // Where we found it: among those that show numbers, or among all that take updates. The program of one of
+  // those may be too old to say anything.
+  family: text
+  mute: truth
+  // How wide its last picture was, if it is one with a camera, and when we last looked at one.
+  wide: whole
+  looked: whole
+  // Whether it is there, when we last tried to join it, and when it last said something.
+  here: truth
+  asked_at: whole
+  heard_at: whole
+  news: text
+  labels: list of text
+  values: list of text
+  lines: list of Line
+}
+
+// How long to wait for a board that we are joining, in milliseconds, and for one that says nothing. That
+// one may only be busy, and tells the rest afterwards.
+patience = 12000
+long_patience = 34000
+// The two families that boards can be in.
+numbers = "board logs"
+all_boards = "Perigree boards"
+
+body Boards {
+  code = "STAR-2077"
+  boards = [] of Board
+  // The one we look at, or -1 for all next to each other.
+  chosen = -1
+  warning = ""
+  // Which family we look for right now.
+  family = numbers
+  // How far the lines are moved.
+  moved = 0.0
+  sure = false
+  spots = [] of Spot
+  emits redraw()
+
+  on found(room: text, address: text) {
+    at = place_of(boards, room)
+    if at < 0 {
+      add Board {
+        name = room,
+        address = address,
+        family = family,
+        mute = false,
+        wide = 0,
+        looked = 0,
+        here = false,
+        asked_at = 0,
+        heard_at = 0,
+        news = "Joining",
+        labels = [] of text,
+        values = [] of text,
+        lines = load(room),
+      } to boards
+      send self.join(length(boards) - 1)
+    } else if boards[at].family != family {
+      if family == numbers {
+        // It has both, and there we get more.
+        set boards[at].family = family
+        set boards[at].address = address
+        set boards[at].mute = false
+        send self.join_all()
+      }
+    } else if boards[at].address != address {
+      if boards[at].here and clock.now() - boards[at].heard_at < 6000 {
+        set warning = "Two boards are called {room}. Give one another name in its program"
+      } else {
+        // It has a new address. Begin anew with all, so that nobody is there twice.
+        set boards[at].address = address
+        send self.join_all()
+      }
+    } else {
+      quiet = clock.now() - boards[at].heard_at
+      if clock.now() - boards[at].asked_at > patience and (not boards[at].here or quiet > 6000 and not boards[at].mute) {
+        // It answers but says nothing to us, so it has started again since.
+        send self.join(at)
+      }
+    }
+    emit redraw()
+  }
+
+  // From the start. Someone who is there twice would get another name the second time.
+  on join_all() {
+    near.leave()
+    for i in 0 to length(boards) - 1 {
+      set boards[i].here = false
+      send self.join(i)
+    }
+  }
+
+  on join(i: whole) {
+    set boards[i].asked_at = clock.now()
+    // Each family has a key of its own.
+    near.family(boards[i].family)
+    near.visit(boards[i].address, "Mint Viewer", code)
+    near.family(family)
+  }
+
+  on met(who: text) {
+    at = place_of(boards, who)
+    if at >= 0 {
+      set boards[at].here = true
+      set boards[at].heard_at = clock.now()
+      if boards[at].family == all_boards {
+        near.tell(who, "watch")
+      } else {
+        // A camera test wants to know who can count its pictures.
+        near.tell(who, "eyes")
+      }
+    }
+    emit redraw()
+  }
+
+  on gone(who: text) {
+    at = place_of(boards, who)
+    if at >= 0 {
+      set boards[at].here = false
+      set boards[at].news = "Looking for it again"
+    }
+    emit redraw()
+  }
+
+  on failed(why: text) {
+    for i in 0 to length(boards) - 1 {
+      if not boards[i].here {
+        set boards[i].news = "Busy or restarting. Trying again"
+        if has(why, "code") {
+          set boards[i].news = why
+        }
+      }
+    }
+    emit redraw()
+  }
+
+  on heard(who: text, words: text) {
+    at = place_of(boards, who)
+    if at < 0 {
+      return
+    }
+    set boards[at].heard_at = clock.now()
+    set boards[at].mute = starts(words, "board ")
+    if starts(words, "fact ") and has(words, "=") {
+      pair = part(words, 5, length(words))
+      sign = position(pair, "=")
+      label = part(pair, 0, sign)
+      value = part(pair, sign + 1, length(pair))
+      for i in 0 to length(boards[at].labels) - 1 {
+        if boards[at].labels[i] == label {
+          set boards[at].values[i] = value
+          emit redraw()
+          return
+        }
+      }
+      add label to boards[at].labels
+      add value to boards[at].values
+    } else if starts(words, "log ") {
+      p = split(words, " ")
+      if length(p) > 4 {
+        start = length(p[0]) + length(p[1]) + length(p[2]) + length(p[3]) + 4
+        send self.keep(at, Line {
+          run = to_whole(p[1]) else 0,
+          number = to_whole(p[2]) else 0,
+          at = clock.local() - (to_whole(p[3]) else 0) * 1000,
+          words = part(words, start, length(words)),
+        })
+      }
+    }
+    emit redraw()
+  }
+
+  // A picture from a camera test. It counts how fast these answers come, so answer first. Unpacking a
+  // picture takes a while, so only look at two in a second.
+  on showed(who: text, name: text) {
+    at = place_of(boards, who)
+    if at < 0 {
+      return
+    }
+    near.keep(who, "eye.jpg")
+    near.tell(who, "got {files.size("eye.jpg")} {boards[at].wide}")
+    set boards[at].heard_at = clock.now()
+    if clock.now() - boards[at].looked > 500 {
+      set boards[at].wide = canvas.picture_width(near.picture(who))
+      set boards[at].looked = clock.now()
+      if chosen == at or length(boards) == 1 {
+        emit redraw()
+      }
+    }
+  }
+
+  // A board tells its last lines each time that we join, so leave out those that we have.
+  on keep(which: whole, line: Line) {
+    count = length(boards[which].lines)
+    for i in max(0, count - 60) to count - 1 {
+      if boards[which].lines[i].run == line.run and boards[which].lines[i].number == line.number {
+        return
+      }
+    }
+    add line to boards[which].lines
+    files.append(file_of(boards[which].name), "{line.run} {line.number} {line.at} {line.words}\n") else problem {
+      set warning = problem
+    }
+  }
+
+  on rang(what: text) {
+    if what == "look" {
+      if family == numbers {
+        set family = all_boards
+      } else {
+        set family = numbers
+      }
+      near.family(family)
+      near.search()
+      clock.ring("look", 7.0)
+    } else if what == "second" {
+      now = clock.now()
+      for i in 0 to length(boards) - 1 {
+        if boards[i].here and not boards[i].mute and now - boards[i].heard_at > long_patience {
+          // Maybe it restarted, and then nobody tells us.
+          set boards[i].here = false
+          set boards[i].news = "Looking for it again"
+        }
+        if not boards[i].here and now - boards[i].asked_at > patience {
+          // It is most likely where it was. A firewall can keep us from finding it in another way.
+          send self.join(i)
+        }
+      }
+      emit redraw()
+      clock.ring("second", 1.0)
+    }
+  }
+
+  // The lines of the one we look at, or of all, one board after the other.
+  on export() {
+    out = [] of text
+    for i in 0 to length(boards) - 1 {
+      if chosen < 0 or chosen == i {
+        add as_text(boards[i]) to out
+      }
+    }
+    files.save("log.txt", join(out, "\n\n")) else problem {
+      set warning = problem
+    }
+    title = "All boards"
+    if length(boards) == 1 {
+      set title = boards[0].name
+    } else if chosen >= 0 {
+      set title = boards[chosen].name
+    }
+    phone.export("log.txt", "{title} log.txt")
+  }
+
+  on begin() {
+    near.family(family)
+    near.search()
+    clock.ring("look", 7.0)
+    clock.ring("second", 1.0)
+  }
+
+  on act(what: text) {
+    if what == "clear" {
+      if sure {
+        for i in 0 to length(boards) - 1 {
+          if chosen < 0 or chosen == i {
+            set boards[i].lines = [] of Line
+            files.remove(file_of(boards[i].name)) else { }
+          }
+        }
+      }
+      set sure = not sure
+    } else {
+      set sure = false
+      set warning = ""
+      if what == "all" {
+        set chosen = -1
+        set moved = 0.0
+      } else if starts(what, "board ") {
+        set chosen = to_whole(after_col(what, 6)) else -1
+        set moved = 0.0
+      } else if what == "save" {
+        send self.export()
+      }
+    }
+    emit redraw()
+  }
+
+  on touched(x: real, y: real) {
+    what = spot_at(spots, x, y)
+    if what != "" {
+      send self.act(what)
+    } else if sure {
+      set sure = false
+      emit redraw()
+    }
+  }
+
+  on scroll(amount: real) {
+    set moved = max(0.0, moved + amount)
+    emit redraw()
+  }
+
+  on draw(look: Look, top_: real) {
+    w = canvas.width()
+    h = canvas.height()
+    inks = [
+      look.live,
+      look.warn,
+      canvas.color(122, 172, 255),
+      canvas.color(214, 140, 255),
+      look.pale,
+    ]
+    count = length(boards)
+    set spots = [] of Spot
+    if count == 0 {
+      canvas.write(voice(look, "Looking for boards"), 24.0, top_ + 14.0, 16.0, look.live)
+      paragraph("A board shows up here if this computer is in the same network, and the program on the board was made with Perigree v0.60.0 or later and has wifi.updates with the code {code}. The Stress test, the Camera test and the shield show numbers as well.\n\nNothing after a minute? Then a firewall may keep them away. In a terminal: sudo ufw allow from 192.168.0.0/16", 24.0, top_ + 48.0, min(720.0, w - 48.0), 14.0, look.dim)
+      return
+    }
+    seen = [] of whole
+    for i in 0 to count - 1 {
+      if chosen < 0 or chosen == i {
+        add i to seen
+      }
+    }
+
+    // The boards on the left.
+    side = max(150.0, min(250.0, w * 0.24))
+    alive = 0
+    for i in -1 to count - 1 {
+      y = top_ + to_real(i + 1) * 62.0
+      fill = look.plate
+      if chosen == i {
+        set fill = look.wash
+      }
+      plate(16.0, y, side - 16.0, 54.0, 10.0, fill)
+      name = "all"
+      if i >= 0 {
+        set name = "board {i}"
+      }
+      add Spot { name = name, x = 16.0, y = y, wide = side - 16.0, high = 54.0 } to spots
+      if chosen == i {
+        canvas.box(16.0, y + 10.0, 3.0, 44.0, look.main)
+      }
+      title = "All boards"
+      say = ""
+      ink = look.dim
+      if i >= 0 {
+        set title = boards[i].name
+        set say = state_of(boards[i], clock.now())
+        set ink = look.warn
+        if say == "Alive" {
+          set ink = look.live
+          set alive = alive + 1
+        }
+        canvas.circle(34.0, y + 19.0, 4.5, inks[i mod length(inks)])
+      }
+      canvas.bold(true)
+      canvas.write(shorten(title, 14.0, side - 62.0), 46.0, y + 9.0, 14.0, look.pale)
+      canvas.bold(false)
+      canvas.write(shorten(say, 11.0, side - 62.0), 46.0, y + 31.0, 11.0, ink)
+    }
+    ink = look.warn
+    if alive == count {
+      set ink = look.live
+    }
+    canvas.write("{alive} of {count} alive", 46.0, top_ + 31.0, 11.0, ink)
+
+    left = side + 20.0
+    room = w - left - 20.0
+    y = top_
+    if warning != "" {
+      canvas.write(shorten(warning, 13.0, room), left, y, 13.0, look.warn)
+      set y = y + 24.0
+    }
+    if length(seen) == 1 {
+      board = boards[seen[0]]
+      each = 148.0
+      in_row = max(1, floor((room + 8.0) / each))
+      set each = (room + 8.0) / to_real(in_row)
+      for i in 0 to length(board.labels) - 1 {
+        x = left + to_real(i mod in_row) * each
+        row = y + to_real(i / in_row) * 62.0
+        plate(x, row, each - 8.0, 54.0, 9.0, look.plate)
+        heavy(shorten(board.values[i], 20.0, each - 28.0), x + 12.0, row + 7.0, 20.0, look.pale)
+        canvas.write(shorten(board.labels[i], 11.0, each - 24.0), x + 12.0, row + 34.0, 11.0, look.dim)
+      }
+      set y = y + to_real((length(board.labels) + in_row - 1) / in_row) * 62.0
+      if board.wide > 0 {
+        picture = near.picture(board.name)
+        across = to_real(canvas.picture_width(picture))
+        down = to_real(canvas.picture_height(picture))
+        if across > 0.0 {
+          size = min(room / across, h * 0.32 / down)
+          canvas.picture(picture, left, y + 4.0, across * size, down * size)
+          canvas.write("{round(across)} x {round(down)}", left + across * size + 12.0, y + 4.0, 13.0, look.dim)
+          set y = y + down * size + 12.0
+        }
+      }
+    } else {
+      // Next to each other: a row for each number, first those that several boards have, and a column for
+      // each board that has numbers.
+      wide = [] of whole
+      for i in seen {
+        if length(boards[i].labels) > 0 {
+          add i to wide
+        }
+      }
+      most = max(1, floor((h * 0.55 - y) / 23.0))
+      labels = [] of text
+      for shared in [true, false] {
+        for i in wide {
+          for label in boards[i].labels {
+            if length(labels) < most and not holds(labels, label) and (not shared or having(boards, label) > 1) {
+              add label to labels
+            }
+          }
+        }
+      }
+      if length(wide) > 0 {
+        names = min(180.0, room * 0.28)
+        each = min(190.0, (room - names) / to_real(length(wide)))
+        for k in 0 to length(wide) - 1 {
+          x = left + names + to_real(k) * each
+          board = boards[wide[k]]
+          canvas.box(x, y + 2.0, 3.0, 16.0, inks[wide[k] mod length(inks)])
+          canvas.write(shorten(board.name, 12.0, each - 16.0), x + 9.0, y + 3.0, 12.0, look.dim)
+          for i in 0 to length(labels) - 1 {
+            canvas.write(shorten(value_of(board, labels[i]), 15.0, each - 14.0), x + 9.0, y + 25.0 + to_real(i) * 23.0, 15.0, look.pale)
+          }
+        }
+        for i in 0 to length(labels) - 1 {
+          canvas.write(shorten(labels[i], 12.0, names - 8.0), left, y + 27.0 + to_real(i) * 23.0, 12.0, look.dim)
+        }
+        set y = y + 32.0 + to_real(length(labels)) * 23.0
+      }
+    }
+
+    // What they said, the newest at the bottom.
+    total = 0
+    left_ = [] of whole
+    for i in seen {
+      add length(boards[i].lines) to left_
+      set total = total + length(boards[i].lines)
+    }
+    canvas.box(left, y + 2.0, room, 1.0, look.lifted)
+    canvas.write("{total} LINES", left, y + 16.0, 11.0, look.faint)
+    label = "Clear"
+    if sure {
+      set label = "Really?"
+    }
+    add button(look, "clear", label, "plain", w - 120.0, y + 9.0, 100.0, 28.0) to spots
+    add button(look, "save", "Save the log", "plain", w - 260.0, y + 9.0, 132.0, 28.0) to spots
+    set y = y + 44.0
+    canvas.only(left, y, room, h - y - 12.0)
+    at = h - 18.0 + moved
+    for step in 1 to total {
+      best = -1
+      for k in 0 to length(seen) - 1 {
+        if left_[k] > 0 {
+          if best < 0 {
+            set best = k
+          } else if boards[seen[k]].lines[left_[k] - 1].at > boards[seen[best]].lines[left_[best] - 1].at {
+            set best = k
+          }
+        }
+      }
+      if best < 0 or at < y {
+        stop
+      }
+      set left_[best] = left_[best] - 1
+      line = boards[seen[best]].lines[left_[best]]
+      rows = rows_of(line.words, 13.0, room - 90.0)
+      set at = at - to_real(length(rows)) * 18.0 - 4.0
+      if at > h {
+        skip
+      }
+      color = look.pale
+      if has(line.words, "nobody wanted") or has(line.words, "Why:") or starts(line.words, "Problem") or starts(line.words, "WARNING") {
+        set color = look.main
+      } else if has(line.words, "hangs") {
+        set color = look.warn
+      }
+      ink_ = look.dim
+      if length(seen) > 1 {
+        set ink_ = inks[seen[best] mod length(inks)]
+      }
+      canvas.write(time_of(line.at), left, at + 1.0, 11.0, ink_)
+      for i in 0 to length(rows) - 1 {
+        canvas.write(rows[i], left + 78.0, at + to_real(i) * 18.0, 13.0, color)
+      }
+    }
+    canvas.everywhere()
+  }
+}
+
+fn place_of(boards: list of Board, name: text) -> whole {
+  for i in 0 to length(boards) - 1 {
+    if boards[i].name == name {
+      return i
+    }
+  }
+  return -1
+}
+
+// Long work, a hang and a restart all look like silence from here.
+fn state_of(board: Board, now: whole) -> text {
+  quiet = (now - board.heard_at) / 1000
+  if board.heard_at > 0 and quiet > 5 {
+    if board.here and board.mute {
+      return "Here. Its program is older than Perigree v0.60.0, so it says nothing"
+    }
+    return "Silent for {quiet} s"
+  } else if board.here {
+    return "Alive"
+  }
+  return board.news
+}
+
+// How many boards have this number.
+fn having(boards: list of Board, label: text) -> whole {
+  n = 0
+  for board in boards {
+    if holds(board.labels, label) {
+      set n = n + 1
+    }
+  }
+  return n
+}
+
+fn value_of(board: Board, label: text) -> text {
+  for i in 0 to length(board.labels) - 1 {
+    if board.labels[i] == label {
+      return board.values[i]
+    }
+  }
+  return "-"
+}
+
+fn holds(words: list of text, word: text) -> truth {
+  for one in words {
+    if one == word {
+      return true
+    }
+  }
+  return false
+}
+
+// Every board has a file of its own here.
+fn file_of(name: text) -> text {
+  return "log {replace(replace(name, "/", "-"), ".", "-")}.txt"
+}
+
+fn load(name: text) -> list of Line {
+  out = [] of Line
+  all = split(files.read(file_of(name)) else "", "\n")
+  for i in max(0, length(all) - 1500) to length(all) - 1 {
+    p = split(all[i], " ")
+    if length(p) > 3 {
+      add Line {
+        run = to_whole(p[0]) else 0,
+        number = to_whole(p[1]) else 0,
+        at = to_whole(p[2]) else 0,
+        words = part(all[i], length(p[0]) + length(p[1]) + length(p[2]) + 3, length(all[i])),
+      } to out
+    }
+  }
+  return out
+}
+
+fn as_text(board: Board) -> text {
+  rows = [board.name]
+  for line in board.lines {
+    d = date_of(line.at)
+    add "{d.year}-{two(d.month)}-{two(d.day)} {time_of(line.at)}  {line.words}" to rows
+  }
+  return join(rows, "\n")
+}
+
+fn two(n: whole) -> text {
+  if n < 10 {
+    return "0{n}"
+  }
+  return "{n}"
+}
+
+fn time_of(at: whole) -> text {
+  d = date_of(at)
+  return "{two(d.hour)}:{two(d.minute)}:{two(d.second)}"
+}
+
+fn position(words: text, sign: text) -> whole {
+  for i in 0 to length(words) - 1 {
+    if part(words, i, 1) == sign {
+      return i
+    }
+  }
+  return -1
+}

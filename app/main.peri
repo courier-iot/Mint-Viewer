@@ -1,0 +1,225 @@
+// Mint Viewer: your boards, Doctor Moon and the shield in one window, for Linux Mint and its relatives.
+// Doctor Moon doesn't need this window. It goes on when you close it.
+dock canvas, near, clock, files, phone, tools, web
+
+use "look.peri"
+use "boards.peri"
+use "crew.peri"
+use "updates.peri"
+
+body App {
+  page = "boards"
+  version = ""
+  update = ""
+  ready = false
+  strange = 0
+  down = 0
+  spots = [] of Spot
+  finger = 0.0
+  start = 0.0
+  dragged = false
+  // Many things can happen at once. One picture for all of them is enough.
+  waiting = false
+  emits boards_draw(look: Look, top_: real)
+  emits crew_draw(look: Look, top_: real)
+  emits boards_touched(x: real, y: real)
+  emits crew_touched(x: real, y: real)
+  emits boards_scroll(amount: real)
+  emits crew_scroll(amount: real)
+  emits crew_page(which: text)
+  emits update_wanted()
+
+  on begin() {
+    set version = trim(files.packed("version.txt") else "")
+    send self.redraw()
+  }
+
+  on redraw() {
+    if not waiting {
+      set waiting = true
+      clock.ring("draw", 0.02)
+    }
+  }
+
+  on rang(what: text) {
+    if what == "draw" {
+      set waiting = false
+      send self.draw()
+    }
+  }
+
+  on counted(strange_: whole, down_: whole) {
+    set strange = strange_
+    set down = down_
+  }
+
+  on news(say: text, ready_: truth) {
+    set update = say
+    set ready = ready_
+  }
+
+  on draw() {
+    look = foundry()
+    w = canvas.width()
+    canvas.clear(look.night)
+    if page == "boards" {
+      emit boards_draw(look, 92.0)
+    } else {
+      emit crew_draw(look, 92.0)
+    }
+    send self.draw_head(look, w)
+  }
+
+  on draw_head(look: Look, w: real) {
+    canvas.box(0.0, 0.0, w, 80.0, look.night)
+    heavy("MINT", 24.0, 14.0, 26.0, look.pale)
+    heavy("VIEWER", 98.0, 14.0, 26.0, look.main)
+    strip(look, 58.0)
+    set spots = [] of Spot
+    // The version, and below it what is new.
+    if w > 820.0 or ready {
+      color = look.dim
+      if ready {
+        set color = look.live
+      }
+      canvas.write("v{version}", 214.0, 13.0, 11.0, look.faint)
+      canvas.write(update, 214.0, 30.0, 12.0, color)
+      long_ = canvas.text_width(update, 12.0)
+      canvas.box(214.0, 46.0, long_, 1.0, look.lifted)
+      add Spot { name = "update", x = 208.0, y = 8.0, wide = long_ + 12.0, high = 42.0 } to spots
+    }
+    names = ["boards", "moon", "shield"]
+    labels = ["Boards", "Doctor Moon", "Shield"]
+    if down > 0 {
+      set labels[1] = "Doctor Moon {down}"
+    }
+    if strange > 0 {
+      set labels[2] = "Shield {strange}"
+    }
+    x = w - 24.0
+    for back_ in 0 to 2 {
+      i = 2 - back_
+      wide = canvas.text_width(upper(labels[i]), 14.0) + 32.0
+      set x = x - wide
+      color = look.dim
+      if page == names[i] {
+        set color = look.ink
+        plate(x, 12.0, wide, 34.0, 8.0, look.main)
+      } else if i == 1 and down > 0 or i == 2 and strange > 0 {
+        set color = look.main
+      }
+      canvas.bold(true)
+      middle(upper(labels[i]), x, 19.0, wide, 14.0, color)
+      canvas.bold(false)
+      add Spot { name = names[i], x = x, y = 6.0, wide = wide, high = 46.0 } to spots
+      set x = x - 8.0
+    }
+  }
+
+  on touched(x: real, y: real) {
+    set finger = y
+    set start = y
+    set dragged = false
+  }
+
+  on moved_to(x: real, y: real) {
+    if abs(y - start) > 8.0 {
+      set dragged = true
+    }
+    if dragged {
+      send self.scroll_by(y - finger)
+    }
+    set finger = y
+  }
+
+  on let_go(x: real, y: real) {
+    if dragged {
+      return
+    }
+    what = spot_at(spots, x, y)
+    if what == "update" {
+      emit update_wanted()
+    } else if what != "" {
+      set page = what
+      if what != "boards" {
+        emit crew_page(what)
+      }
+      send self.redraw()
+    } else if y > 80.0 and page == "boards" {
+      emit boards_touched(x, y)
+    } else if y > 80.0 {
+      emit crew_touched(x, y)
+    }
+  }
+
+  // Logs grow upwards, and lists downwards.
+  on scroll_by(amount: real) {
+    if page == "boards" {
+      emit boards_scroll(amount)
+    } else if page == "moon" {
+      emit crew_scroll(amount)
+    } else {
+      emit crew_scroll(0.0 - amount)
+    }
+  }
+
+  on scrolled(amount: real) {
+    send self.scroll_by(0.0 - amount)
+  }
+
+  on sized(w: real, h: real) {
+    send self.redraw()
+  }
+}
+
+mission {
+  canvas.window(1100.0, 760.0)
+  app = launch App
+  boards = launch Boards
+  crew = launch Crew
+  updates = launch Updates
+
+  link near.found -> boards.found
+  link near.joined -> boards.met
+  link near.left -> boards.gone
+  link near.heard -> boards.heard
+  link near.showed -> boards.showed
+  link near.failed -> boards.failed
+  link clock.rang -> boards.rang
+  link boards.redraw -> app.redraw
+
+  link tools.wrote -> crew.wrote
+  link tools.done -> crew.done
+  link clock.rang -> crew.rang
+  link canvas.typed -> crew.letter
+  link canvas.pressed -> crew.key
+  link crew.redraw -> app.redraw
+  link crew.counted -> app.counted
+
+  link web.answered -> updates.answered
+  link web.failed -> updates.failed
+  link tools.done -> updates.done
+  link clock.rang -> updates.rang
+  link updates.redraw -> app.redraw
+  link updates.news -> app.news
+  link app.update_wanted -> updates.wanted
+
+  link app.boards_draw -> boards.draw
+  link app.boards_touched -> boards.touched
+  link app.boards_scroll -> boards.scroll
+  link app.crew_draw -> crew.draw
+  link app.crew_touched -> crew.touched
+  link app.crew_scroll -> crew.scroll
+  link app.crew_page -> crew.show_page
+  link clock.rang -> app.rang
+  link canvas.touched -> app.touched
+  link canvas.moved -> app.moved_to
+  link canvas.released -> app.let_go
+  link canvas.scrolled -> app.scrolled
+  link canvas.sized -> app.sized
+
+  send app.begin()
+  send boards.begin()
+  send crew.begin()
+  send updates.begin()
+}

@@ -1,0 +1,8 @@
+#!/bin/sh
+# Starts Mint Viewer in a folder of its own, where it keeps its logs. "crew" in there leads to the
+# programs that came with it.
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+to="${XDG_DATA_HOME:-$HOME/.local/share}/mint-viewer"
+mkdir -p "$to" && cd "$to" || exit 1
+ln -sfn "$here/crew" crew
+exec "$here/viewer" "$@"

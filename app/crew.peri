@@ -1,0 +1,614 @@
+// Doctor Moon, the programs that it looks after, and the shield. This body asks how they are every 3 seconds
+// and draws both of their pages. All that it does goes through the short programs in the folder crew, so
+// everyone can read what happens.
+use "look.peri"
+dock canvas, clock, tools
+
+shape Ward {
+  name: text
+  state: text  // "up", "frozen" or "gone"
+  since: whole  // seconds
+  falls: whole  // how often it was rescued today
+  older: truth  // than the one that came with this app
+}
+
+// Something that the shield knows: a device, a program that others can connect to, or a router.
+shape Thing {
+  kind: text
+  fine: truth
+  key: text
+  name: text
+}
+
+body Crew {
+  // "" until we know, "none", "on" or "off"
+  state = ""
+  wards = [] of Ward
+  missing = 0
+  things = [] of Thing
+  began = 0
+  seen = [] of text
+  log = [] of text
+  heard = ""
+  problem = ""
+  // While it is put on duty or brought up to date: what that says, and how far it is.
+  busy = false
+  raw = [] of text
+  rest = ""
+  share = 0.0
+  turn = 0.0
+  // The page we see, what was clicked once and wants to be sure, and how far the page is moved.
+  page = "moon"
+  sure = ""
+  moved = 0.0
+  spots = [] of Spot
+  // Which thing gets a name now, or "".
+  naming = ""
+  typed = ""
+  blink = true
+  emits redraw()
+  emits counted(strange: whole, down: whole)
+
+  on begin() {
+    send self.ask()
+    clock.ring("blink", 0.5)
+  }
+
+  on show_page(which: text) {
+    set page = which
+    set moved = 0.0
+    set sure = ""
+    set naming = ""
+  }
+
+  on ask() {
+    set heard = ""
+    tools.run("probe", "sh", ["crew/probe.sh"], "")
+  }
+
+  on wrote(who: text, words: text) {
+    if who == "probe" {
+      set heard = "{heard}{words}"
+    } else if who == "setup" {
+      // It comes in pieces that aren't always whole lines.
+      all = split("{rest}{words}", "\n")
+      for i in 0 to length(all) - 2 {
+        send self.setup_says(all[i])
+      }
+      set rest = all[length(all) - 1]
+    }
+  }
+
+  on setup_says(line: text) {
+    p = split(line, " ")
+    if p[0] == "step" and length(p) > 2 {
+      set share = to_real(p[1]) else 0.0
+      set share = share / 100.0
+      say = after_col(line, length(p[1]) + 6)
+      if length(raw) > 0 {
+        if raw[length(raw) - 1] == say {
+          emit redraw()
+          return
+        }
+      }
+      add say to raw
+    } else if line != "" {
+      add line to raw
+      if starts(line, "Problem") {
+        set problem = line
+      }
+    }
+    emit redraw()
+  }
+
+  on done(who: text, result: whole, output: text) {
+    if who == "probe" {
+      if has(heard, "end\n") {
+        send self.read()
+      } else {
+        set problem = "I can't look at Doctor Moon: {trim(output)}"
+        emit redraw()
+      }
+      clock.ring("ask", 3.0)
+    } else if who == "setup" {
+      set busy = false
+      if result != 0 and problem == "" {
+        set problem = "Problem: that didn't work. The lines below say how far it came"
+      }
+      emit redraw()
+    } else if who == "act" {
+      if result != 0 {
+        set problem = "Problem: {trim(output)}"
+      }
+      clock.ring("ask", 0.5)
+    }
+  }
+
+  on read() {
+    set wards = [] of Ward
+    set things = [] of Thing
+    set seen = [] of text
+    set log = [] of text
+    set missing = 0
+    set began = 0
+    strange = 0
+    down = 0
+    for line in split(heard, "\n") {
+      p = split(line, " ")
+      if p[0] == "state" and length(p) == 2 {
+        set state = p[1]
+      } else if p[0] == "ward" and length(p) == 6 {
+        add Ward {
+          name = p[1],
+          state = p[2],
+          since = to_whole(p[3]) else 0,
+          falls = to_whole(p[4]) else 0,
+          older = p[5] == "older",
+        } to wards
+        if p[2] != "up" {
+          set down = down + 1
+        }
+      } else if p[0] == "missing" {
+        set missing = missing + 1
+      } else if p[0] == "know" and length(p) >= 3 {
+        if p[1] == "began" {
+          set began = to_whole(p[2]) else 0
+        } else if length(p) >= 4 and (p[2] == "known" or p[2] == "strange") {
+          add Thing {
+            kind = p[1],
+            fine = p[2] == "known",
+            key = p[3],
+            name = after_col(line, length(p[1]) + length(p[2]) + length(p[3]) + 8),
+          } to things
+          if p[2] == "strange" {
+            set strange = strange + 1
+          }
+        }
+      } else if p[0] == "seen" {
+        add after_col(line, 5) to seen
+      } else if p[0] == "log" {
+        add after_col(line, 4) to log
+      }
+    }
+    if state != "on" {
+      set down = 0
+    }
+    emit counted(strange, down)
+    emit redraw()
+  }
+
+  on rang(what: text) {
+    if what == "ask" {
+      send self.ask()
+    } else if what == "turn" and busy {
+      set turn = turn + 9.0
+      clock.ring("turn", 0.05)
+      emit redraw()
+    } else if what == "blink" {
+      set blink = not blink
+      clock.ring("blink", 0.5)
+      if naming != "" {
+        emit redraw()
+      }
+    }
+  }
+
+  // ---- the mouse and the keys ----
+
+  on touched(x: real, y: real) {
+    what = spot_at(spots, x, y)
+    before = sure
+    set sure = ""
+    p = split(what, " ")
+    if what == "setup" {
+      set problem = ""
+      set busy = true
+      set raw = [] of text
+      set rest = ""
+      set share = 0.0
+      tools.run("setup", "sh", ["crew/setup.sh"], "")
+      clock.ring("turn", 0.05)
+    } else if what == "start" {
+      send self.act(["start"])
+    } else if p[0] == "stop" or p[0] == "crash" or p[0] == "freeze" or p[0] == "learn" {
+      // These want a second click.
+      if before == what {
+        send self.act(p)
+      } else {
+        set sure = what
+      }
+    } else if p[0] == "name" and length(p) == 3 {
+      set naming = after_col(what, 5)
+      set typed = ""
+    } else if what == "keep" {
+      send self.keep_name()
+    } else if what == "leave" {
+      set naming = ""
+    }
+    emit redraw()
+  }
+
+  on act(values: list of text) {
+    set problem = ""
+    words = ["crew/act.sh"]
+    for one in values {
+      add one to words
+    }
+    tools.run("act", "sh", words, "")
+  }
+
+  on letter(sign: text) {
+    if naming != "" and length(typed) < 40 {
+      set typed = "{typed}{sign}"
+      emit redraw()
+    }
+  }
+
+  on key(name: text) {
+    if naming != "" {
+      if name == "backspace" {
+        set typed = part(typed, 0, max(0, length(typed) - 1))
+      } else if name == "enter" {
+        send self.keep_name()
+      } else if name == "escape" {
+        set naming = ""
+      }
+      emit redraw()
+    }
+  }
+
+  on keep_name() {
+    for t in things {
+      if "{t.kind} {t.key}" == naming {
+        name = t.name
+        if trim(typed) != "" {
+          set name = trim(typed)
+          // Keep the address behind it.
+          address = split(t.name, ", ")
+          for one in address {
+            if length(split(one, ".")) == 4 or starts(one, "port ") {
+              set name = "{trim(typed)}, {one}"
+            }
+          }
+        }
+        send self.act(["know", t.kind, t.key, name])
+      }
+    }
+    set naming = ""
+  }
+
+  on scroll(amount: real) {
+    set moved = max(0.0, moved + amount)
+    emit redraw()
+  }
+
+  // ---- Doctor Moon's page ----
+
+  on draw(look: Look, top_: real) {
+    set spots = [] of Spot
+    if busy {
+      send self.draw_busy(look, top_)
+    } else if state == "" {
+      canvas.write(voice(look, "Looking"), 24.0, top_ + 14.0, 16.0, look.live)
+    } else if state == "none" {
+      send self.draw_none(look, top_)
+    } else if page == "moon" {
+      send self.draw_moon(look, top_)
+    } else {
+      send self.draw_shield(look, top_)
+    }
+  }
+
+  on draw_busy(look: Look, top_: real) {
+    w = canvas.width()
+    spinner(look, w - 62.0, top_ + 40.0, 24.0, turn)
+    heavy("{round(share * 100.0)}", 24.0, top_ + 4.0, 56.0, look.pale)
+    heavy("%", 32.0 + canvas.text_width("{round(share * 100.0)}", 56.0), top_ + 32.0, 24.0, look.main)
+    load_bar(look, 24.0, top_ + 84.0, w - 48.0, share, turn)
+    send self.draw_raw(look, top_ + 130.0)
+  }
+
+  on draw_raw(look: Look, from: real) {
+    w = canvas.width()
+    h = canvas.height()
+    canvas.box(24.0, from, w - 48.0, h - from - 20.0, look.plate)
+    canvas.box(24.0, from, 2.0, h - from - 20.0, look.main)
+    canvas.only(24.0, from, w - 48.0, h - from - 20.0)
+    y = h - 32.0
+    for behind in 1 to length(raw) {
+      rows = rows_of(raw[length(raw) - behind], 13.0, w - 90.0)
+      set y = y - to_real(length(rows)) * 19.0
+      if y < from {
+        stop
+      }
+      color = look.dim
+      if starts(raw[length(raw) - behind], "Problem") {
+        set color = look.warn
+      } else if behind == 1 {
+        set color = look.live
+      }
+      for i in 0 to length(rows) - 1 {
+        canvas.write(rows[i], 40.0, y + to_real(i) * 19.0, 13.0, color)
+      }
+    }
+    canvas.everywhere()
+  }
+
+  on draw_none(look: Look, top_: real) {
+    wide = min(760.0, canvas.width() - 48.0)
+    heavy("Doctor Moon isn't on duty here", 24.0, top_ + 8.0, 24.0, look.pale)
+    y = paragraph("Doctor Moon keeps programs alive: if one crashes, hangs or gets damaged, it brings it back and writes down what it did. The Core does the same for Doctor Moon.\n\nWith them come the backup controller of your house, and the shield, which watches your home network and warns. The shield blocks nothing.\n\nAll of it goes into the folder doctor-moon in your home and starts with the computer. It needs no password, and you can stop it here at any time.", 24.0, top_ + 52.0, wide, 14.0, look.dim)
+    if problem != "" {
+      set y = paragraph(problem, 24.0, y + 10.0, wide, 14.0, look.warn)
+    }
+    add button(look, "setup", "Put it on duty", "strong", 24.0, y + 18.0, 260.0, 52.0) to spots
+    if length(raw) > 0 {
+      send self.draw_raw(look, y + 92.0)
+    }
+  }
+
+  on draw_moon(look: Look, top_: real) {
+    w = canvas.width()
+    h = canvas.height()
+    y = top_
+    older = missing > 0
+    for one in wards {
+      set older = older or one.older
+    }
+    // What can be done with all of them.
+    say = "On duty"
+    ink = look.live
+    if state == "off" {
+      set say = "Stopped"
+      set ink = look.warn
+    }
+    canvas.circle(30.0, y + 18.0, 5.0, ink)
+    heavy(voice(look, say), 44.0, y + 7.0, 18.0, ink)
+    if state == "off" {
+      add button(look, "start", "Start", "strong", w - 144.0, y, 120.0, 36.0) to spots
+    } else {
+      label = "Stop all"
+      if sure == "stop" {
+        set label = "Really?"
+      }
+      add button(look, "stop", label, "plain", w - 144.0, y, 120.0, 36.0) to spots
+    }
+    if older {
+      add button(look, "setup", "Update", "strong", w - 274.0, y, 122.0, 36.0) to spots
+    }
+    set y = y + 50.0
+    if problem != "" {
+      set y = paragraph(problem, 24.0, y, w - 48.0, 13.0, look.warn) + 6.0
+    }
+
+    // A card for each.
+    in_row = max(1, min(length(wards), floor((w - 38.0) / 230.0)))
+    each = (w - 38.0) / to_real(in_row)
+    for i in 0 to length(wards) - 1 {
+      one = wards[i]
+      x = 24.0 + to_real(i mod in_row) * each
+      row = y + to_real(i / in_row) * 134.0
+      wide = each - 10.0
+      plate(x, row, wide, 124.0, 12.0, look.plate)
+      say_ = "Up for {long(one.since)}"
+      ink_ = look.live
+      if state == "off" {
+        set say_ = "Stopped"
+        set ink_ = look.dim
+      } else if one.state == "frozen" {
+        set say_ = "Frozen"
+        set ink_ = look.warn
+      } else if one.state == "gone" {
+        set say_ = "Down"
+        set ink_ = look.main
+      }
+      canvas.box(x, row + 12.0, 3.0, 112.0, ink_)
+      heavy(shorten(title_of(one.name), 17.0, wide - 28.0), x + 16.0, row + 11.0, 17.0, look.pale)
+      canvas.write(say_, x + 16.0, row + 37.0, 13.0, ink_)
+      times = "Not rescued today"
+      if one.falls == 1 {
+        set times = "Rescued once today"
+      } else if one.falls > 1 {
+        set times = "Rescued {one.falls} times today"
+      }
+      canvas.write(times, x + 16.0, row + 57.0, 12.0, look.dim)
+      if state == "on" {
+        half = (wide - 40.0) / 2.0
+        how = "plain"
+        if one.state != "up" {
+          set how = "off"
+        }
+        for k in 0 to 1 {
+          name = "crash {one.name}"
+          label = "Crash it"
+          if k == 1 {
+            set name = "freeze {one.name}"
+            set label = "Freeze it"
+          }
+          if sure == name {
+            set label = "Really?"
+          }
+          add button(look, name, label, how, x + 16.0 + to_real(k) * (half + 8.0), row + 82.0, half, 30.0) to spots
+        }
+      }
+    }
+    set y = y + to_real((length(wards) + in_row - 1) / in_row) * 134.0 + 4.0
+    send self.draw_lines(look, log, 24.0, y, w - 48.0, h - y - 16.0, moved)
+  }
+
+  // The end of a log: what went wrong stands out, and so does what is fine again.
+  on draw_lines(look: Look, lines: list of text, x: real, y: real, wide: real, high: real, moved_: real) {
+    canvas.box(x, y, wide, high, look.plate)
+    canvas.box(x, y, 2.0, high, look.main)
+    if length(lines) == 0 {
+      canvas.write("Nothing yet", x + 16.0, y + 14.0, 13.0, look.dim)
+      return
+    }
+    canvas.only(x, y + 4.0, wide, high - 8.0)
+    at = y + high - 12.0 + moved_
+    for behind in 1 to length(lines) {
+      line = lines[length(lines) - behind]
+      // The day is only interesting if it isn't this one.
+      words = part(line, 11, length(line))
+      rest_ = part(words, 10, length(words))
+      rows = rows_of(rest_, 13.0, wide - 100.0)
+      set at = at - to_real(length(rows)) * 18.0 - 3.0
+      if at > y + high {
+        skip
+      }
+      if at < y - 20.0 {
+        stop
+      }
+      color = look.pale
+      if starts(rest_, "WARNING") {
+        set color = look.main
+      } else if starts(rest_, "  ") {
+        // The steps of a rescue.
+        set color = look.dim
+      } else if has(line, "is up") or has(line, "does well") or has(rest_, "n duty") {
+        set color = look.live
+      } else if has(line, "killed") or has(line, "crash") or has(line, "hung") or has(line, "hangs") or has(line, "damaged") or has(line, "is gone") or has(line, "ended") {
+        set color = look.warn
+      }
+      canvas.write(part(words, 0, 8), x + 14.0, at + 1.0, 11.0, look.faint)
+      for i in 0 to length(rows) - 1 {
+        canvas.write(rows[i], x + 80.0, at + to_real(i) * 18.0, 13.0, color)
+      }
+    }
+    canvas.everywhere()
+  }
+
+  // ---- the shield's page ----
+
+  on draw_shield(look: Look, top_: real) {
+    w = canvas.width()
+    h = canvas.height()
+    y = top_
+    strange = 0
+    devices = 0
+    for t in things {
+      if not t.fine {
+        set strange = strange + 1
+      }
+      if t.kind == "device" {
+        set devices = devices + 1
+      }
+    }
+    left_ = began + 86400000 - clock.now()
+    say = "All is normal"
+    ink = look.live
+    below = "It knows {devices} devices"
+    if began == 0 {
+      set say = "Not here yet"
+      set ink = look.warn
+      set below = "Update Doctor Moon on its page to get the shield"
+    } else if strange > 0 {
+      set say = "Look at these"
+      set ink = look.main
+      set below = "Fine is what you know. If you don't, find out what it is"
+    } else if left_ > 0 {
+      set say = "Learning"
+      set ink = look.warn
+      set below = "For {long(left_ / 1000)} more. What it sees until then counts as normal"
+    }
+    canvas.circle(30.0, y + 18.0, 5.0, ink)
+    heavy(voice(look, say), 44.0, y + 7.0, 18.0, ink)
+    canvas.write(shorten(below, 12.0, w - 210.0), 24.0, y + 38.0, 12.0, look.dim)
+    if began > 0 {
+      label = "Learn anew"
+      if sure == "learn" {
+        set label = "Really?"
+      }
+      add button(look, "learn", label, "plain", w - 154.0, y, 130.0, 36.0) to spots
+    }
+    set y = y + 64.0
+    if problem != "" {
+      set y = paragraph(problem, 24.0, y, w - 48.0, 13.0, look.warn) + 6.0
+    }
+
+    // On the left what it knows, the strange things first, and on the right what it said.
+    half = (w - 60.0) * 0.52
+    canvas.only(0.0, y, 28.0 + half, h - y - 12.0)
+    at = y - moved
+    for wanted in [false, true] {
+      for t in things {
+        if t.fine == wanted {
+          high = 50.0
+          if naming == "{t.kind} {t.key}" {
+            set high = 94.0
+          }
+          if at > y - high and at < h {
+            fill = look.plate
+            if not t.fine {
+              set fill = look.wash
+              canvas.box(24.0, at, 3.0, high - 6.0, look.main)
+            }
+            canvas.box(27.0, at, half - 3.0, high - 6.0, fill)
+            room = half - 150.0
+            canvas.write(shorten(t.name, 13.0, room), 40.0, at + 6.0, 13.0, look.pale)
+            canvas.write(shorten("{kind_of(t.kind)}  {t.key}", 11.0, room), 40.0, at + 25.0, 11.0, look.dim)
+            if naming == "{t.kind} {t.key}" {
+              canvas.box(40.0, at + 48.0, half - 190.0, 34.0, look.night)
+              canvas.box(40.0, at + 81.0, half - 190.0, 1.0, look.main)
+              hint = typed
+              color = look.pale
+              if typed == "" {
+                set hint = "A name of yours"
+                set color = look.faint
+              }
+              canvas.write(shorten(hint, 14.0, half - 216.0), 50.0, at + 56.0, 14.0, color)
+              if blink {
+                canvas.box(50.0 + canvas.text_width(typed, 14.0), at + 55.0, 7.0, 19.0, look.main)
+              }
+              add button(look, "keep", "Fine", "strong", half - 142.0, at + 48.0, 78.0, 34.0) to spots
+              add button(look, "leave", "Back", "plain", half - 58.0, at + 48.0, 78.0, 34.0) to spots
+            } else if t.fine {
+              add button(look, "name {t.kind} {t.key}", "Name it", "plain", half - 84.0, at + 7.0, 104.0, 30.0) to spots
+            } else {
+              add button(look, "name {t.kind} {t.key}", "It's fine", "strong", half - 84.0, at + 7.0, 104.0, 30.0) to spots
+            }
+          }
+          set at = at + high
+        }
+      }
+    }
+    if length(things) == 0 {
+      canvas.write("It knows nothing yet", 24.0, y + 8.0, 13.0, look.dim)
+    }
+    canvas.everywhere()
+    send self.draw_lines(look, seen, 40.0 + half, y, w - half - 64.0, h - y - 16.0, 0.0)
+  }
+}
+
+fn title_of(name: text) -> text {
+  if name == "core" {
+    return "The Core"
+  } else if name == "doctor_moon" {
+    return "Doctor Moon"
+  } else if name == "house_server" {
+    return "House backup"
+  } else if name == "shield" {
+    return "Shield"
+  }
+  return name
+}
+
+fn kind_of(kind: text) -> text {
+  if kind == "door" {
+    return "Program others can connect to"
+  } else if kind == "router" {
+    return "Router"
+  }
+  return "Device"
+}
+
+fn long(seconds: whole) -> text {
+  if seconds < 120 {
+    return "{seconds} s"
+  } else if seconds < 7200 {
+    return "{seconds / 60} min"
+  } else if seconds < 172800 {
+    return "{seconds / 3600} h"
+  }
+  return "{seconds / 86400} days"
+}

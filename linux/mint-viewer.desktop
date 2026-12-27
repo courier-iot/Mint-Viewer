@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Mint Viewer
+Comment=Your boards, Doctor Moon and the shield
+Exec=/opt/mint-viewer/mint-viewer
+Icon=mint-viewer
+Terminal=false
+Categories=Utility;System;Monitor;
+Keywords=Perigree;ESP32;Doctor Moon;shield;
