@@ -53,6 +53,15 @@ body Boards {
   emits redraw()
 
   on found(room: text, address: text) {
+    // A board with a new name is still where it was. Whoever knocks for the old name would only throw
+    // out the new one, so don't do that any more.
+    for i in 0 to length(boards) - 1 {
+      if boards[i].address == address and boards[i].name != room and clock.now() - boards[i].heard_at > 10000 {
+        set boards[i].address = ""
+        set boards[i].here = false
+        set boards[i].news = "Now called {room}"
+      }
+    }
     at = place_of(boards, room)
     if at < 0 {
       add Board {
@@ -107,6 +116,11 @@ body Boards {
   }
 
   on join(i: whole) {
+    if i < length(boards) {
+      if boards[i].address == "" {
+        return
+      }
+    }
     if i >= length(boards) {
       // It was removed in the meantime.
       return
@@ -575,6 +589,9 @@ fn place_of(boards: list of Board, name: text) -> whole {
 
 // Long work, a hang and a restart all look like silence from here.
 fn state_of(board: Board, now: whole) -> text {
+  if board.address == "" {
+    return board.news
+  }
   quiet = (now - board.heard_at) / 1000
   if board.heard_at > 0 and quiet > 5 {
     if board.here and board.mute {
@@ -589,6 +606,9 @@ fn state_of(board: Board, now: whole) -> text {
 
 // Whether it is away for longer than a restart takes, so that it can be taken off the list.
 fn is_gone(board: Board, now: whole) -> truth {
+  if board.address == "" {
+    return true
+  }
   if board.here and board.mute {
     return false
   }

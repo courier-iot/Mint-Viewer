@@ -1,5 +1,21 @@
 # Changelog
 
+## v1.1.1
+
+### Added
+
+- Nothing
+
+### Removed
+
+- Nothing
+
+### Changed
+
+- A board that gets another name keeps its connection. Before, the viewer went on asking for the old name, which broke
+  the connection to the new one every few seconds: lines and pictures were missing, and it said that the program is old
+- The old name says what the board is called now, and can be removed at once
+
 ## v1.1.0
 
 ### Added
