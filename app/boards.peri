@@ -107,6 +107,10 @@ body Boards {
   }
 
   on join(i: whole) {
+    if i >= length(boards) {
+      // It was removed in the meantime.
+      return
+    }
     set boards[i].asked_at = clock.now()
     // Each family has a key of its own.
     near.family(boards[i].family)
@@ -207,6 +211,9 @@ body Boards {
 
   // A board tells its last lines each time that we join, so leave out those that we have.
   on keep(which: whole, line: Line) {
+    if which >= length(boards) {
+      return
+    }
     count = length(boards[which].lines)
     for i in max(0, count - 60) to count - 1 {
       if boards[which].lines[i].run == line.run and boards[which].lines[i].number == line.number {
@@ -245,6 +252,32 @@ body Boards {
       emit redraw()
       clock.ring("second", 1.0)
     }
+  }
+
+  // Take boards that are gone off the list. Their logs stay in their files, and a board that is there after
+  // all shows up again by itself.
+  on forget(name: text) {
+    rest = [] of Board
+    here = false
+    looked = ""
+    if chosen >= 0 {
+      set looked = boards[chosen].name
+    }
+    for board in boards {
+      if is_gone(board, clock.now()) and (name == "" or board.name == name) {
+        set here = here or board.here
+      } else {
+        add board to rest
+      }
+    }
+    set boards = rest
+    set chosen = place_of(boards, looked)
+    set moved = 0.0
+    if here {
+      // We still have a place there. Give it back, or we would get another name the next time.
+      send self.join_all()
+    }
+    emit redraw()
   }
 
   // The lines of the one we look at, or of all, one board after the other.
@@ -288,7 +321,11 @@ body Boards {
     } else {
       set sure = false
       set warning = ""
-      if what == "all" {
+      if starts(what, "forget ") {
+        send self.forget(after_col(what, 7))
+      } else if what == "forget" {
+        send self.forget("")
+      } else if what == "all" {
         set chosen = -1
         set moved = 0.0
       } else if starts(what, "board ") {
@@ -343,6 +380,7 @@ body Boards {
     // The boards on the left.
     side = max(150.0, min(250.0, w * 0.24))
     alive = 0
+    gone_ = 0
     for i in -1 to count - 1 {
       y = top_ + to_real(i + 1) * 62.0
       fill = look.plate
@@ -375,6 +413,22 @@ body Boards {
       canvas.write(shorten(title, 14.0, side - 62.0), 46.0, y + 9.0, 14.0, look.pale)
       canvas.bold(false)
       canvas.write(shorten(say, 11.0, side - 62.0), 46.0, y + 31.0, 11.0, ink)
+      if i >= 0 {
+        if is_gone(boards[i], clock.now()) {
+          set gone_ = gone_ + 1
+          canvas.write("×", side - 24.0, y + 5.0, 18.0, look.main)
+          add Spot {
+            name = "forget {boards[i].name}",
+            x = side - 38.0,
+            y = y,
+            wide = 38.0,
+            high = 34.0,
+          } to spots
+        }
+      }
+    }
+    if gone_ > 0 {
+      add button(look, "forget", "Remove {gone_} gone", "plain", 16.0, top_ + to_real(count + 1) * 62.0 + 4.0, side - 16.0, 34.0) to spots
     }
     ink = look.warn
     if alive == count {
@@ -531,6 +585,14 @@ fn state_of(board: Board, now: whole) -> text {
     return "Alive"
   }
   return board.news
+}
+
+// Whether it is away for longer than a restart takes, so that it can be taken off the list.
+fn is_gone(board: Board, now: whole) -> truth {
+  if board.here and board.mute {
+    return false
+  }
+  return now - board.heard_at > 60000 and state_of(board, now) != "Alive"
 }
 
 // How many boards have this number.

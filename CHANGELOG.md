@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.1.0
+
+### Added
+
+- Boards that are gone can be taken off the list: one with its ×, or all with "Remove gone". Their logs stay on the
+  disk, and a board that comes back shows up by itself
+
+### Removed
+
+- Nothing
+
+### Changed
+
+- Nothing
+
 ## v1.0.0
 
 ### Added
