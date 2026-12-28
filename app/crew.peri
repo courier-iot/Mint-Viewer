@@ -267,7 +267,7 @@ body Crew {
   on draw_none(look: Look, top_: real) {
     wide = min(760.0, canvas.width() - 48.0)
     heavy("Doctor Moon isn't on duty here", 24.0, top_ + 8.0, 24.0, look.pale)
-    y = paragraph("Doctor Moon keeps programs alive: if one crashes, hangs or gets damaged, it brings it back and writes down what it did. The Core does the same for Doctor Moon.\n\nWith them come the backup controller of your house, and the shield, which watches your home network and warns. The shield blocks nothing.\n\nAll of it goes into the folder doctor-moon in your home and starts with the computer. It needs no password, and you can stop it here at any time.", 24.0, top_ + 52.0, wide, 14.0, look.dim)
+    y = paragraph("The Core runs all programs and starts one again if it crashes or hangs. Doctor Moon is their doctor: he repairs one that gets damaged, from a sealed copy. They look after each other as well, and write down what they do.\n\nWith them come the backup controller of your house, and the shield, which watches your home network and warns. The shield blocks nothing.\n\nAll of it goes into the folder doctor-moon in your home and starts with the computer. It needs no password, and you can stop it here at any time.", 24.0, top_ + 52.0, wide, 14.0, look.dim)
     if problem != "" {
       set y = paragraph(problem, 24.0, y + 10.0, wide, 14.0, look.warn)
     }

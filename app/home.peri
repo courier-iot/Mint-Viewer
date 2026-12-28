@@ -57,6 +57,8 @@ body Home {
   blink = true
   emits redraw()
   emits act(values: list of text)
+  // All devices for the solar system, a line for each.
+  emits neighbours(lines: list of text)
 
   on begin() {
     clock.ring("home blink", 0.5)
@@ -132,6 +134,21 @@ body Home {
       }
     }
     set devices = in_order(devices, things)
+    lines = [] of text
+    for d in devices {
+      how = "gone"
+      if d.here {
+        set how = "here"
+      }
+      fine = "fine"
+      for t in things {
+        if t.key == d.number and not t.fine {
+          set fine = "strange"
+        }
+      }
+      add "{d.number}\t{d.address}\t{how}\t{fine}\t{title(d, things)}\t{about(d)}" to lines
+    }
+    emit neighbours(lines)
     emit redraw()
   }
 

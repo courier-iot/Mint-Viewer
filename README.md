@@ -1,4 +1,4 @@
-# Mint Viewer (v1.2.3)
+# Mint Viewer (v1.4.1)
 
 Your ESP32 boards, Doctor Moon and the shield of your home, in one window on Linux Mint. Made in
 [Perigree](https://github.com/courier-iot/Perigree).
@@ -7,6 +7,9 @@ Your ESP32 boards, Doctor Moon and the shield of your home, in one window on Lin
   watched. It shows their numbers and what they say, and writes it all down, a file for each board. Boards that are
   gone for a minute can be taken off the list. Click a number for its chart over an hour, 6 hours or a day. With a
   camera board you also get its picture, and buttons for its light, size and more
+- **System**: all of it as a solar system in three dimensions, as it is right now. Drag to turn it, click something to give it a
+  name and a task, and drag it to its place
+- **The Core**: runs everything, Doctor Moon, the backup controller of your house and the shield, side by side
 - **Doctor Moon**: looks after the programs of your home and rescues one that crashes, hangs or gets damaged. You see
   what it does while it does it
 - **Shield**: learns for 24 hours what is normal in your network. Then it warns about new devices, a router that isn't

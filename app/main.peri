@@ -6,6 +6,7 @@ use "look.peri"
 use "boards.peri"
 use "crew.peri"
 use "home.peri"
+use "space.peri"
 use "updates.peri"
 
 body App {
@@ -21,11 +22,13 @@ body App {
   finger = 0.0
   start = 0.0
   dragged = false
+  in_space = false
   // Many things can happen at once. One picture for all of them is enough.
   waiting = false
   emits boards_draw(look: Look, top_: real)
   emits crew_draw(look: Look, top_: real)
   emits home_draw(look: Look, top_: real)
+  emits space_draw(look: Look, top_: real)
   emits boards_touched(x: real, y: real)
   emits crew_touched(x: real, y: real)
   emits home_touched(x: real, y: real)
@@ -34,6 +37,14 @@ body App {
   emits home_scroll(amount: real)
   emits home_letter(sign: text)
   emits home_key(name: text)
+  // The solar system wants to know all that the mouse does.
+  emits space_touched(x: real, y: real)
+  emits space_moved(x: real, y: real)
+  emits space_let_go(x: real, y: real)
+  emits space_scroll(amount: real)
+  emits space_letter(sign: text)
+  emits space_key(name: text)
+  emits page_is(name: text)
   emits crew_page(which: text)
   emits update_wanted()
 
@@ -72,6 +83,8 @@ body App {
     canvas.clear(look.night)
     if page == "boards" {
       emit boards_draw(look, 92.0)
+    } else if page == "space" {
+      emit space_draw(look, 92.0)
     } else if page == "shield" and mood == "fine" {
       emit home_draw(look, 92.0)
     } else {
@@ -98,24 +111,24 @@ body App {
       canvas.box(214.0, 46.0, long_, 1.0, look.lifted)
       add Spot { name = "update", x = 208.0, y = 8.0, wide = long_ + 12.0, high = 42.0 } to spots
     }
-    names = ["boards", "moon", "shield"]
-    labels = ["Boards", "Doctor Moon", "Shield"]
+    names = ["space", "boards", "moon", "shield"]
+    labels = ["System", "Boards", "Doctor Moon", "Shield"]
     if down > 0 {
-      set labels[1] = "Doctor Moon {down}"
+      set labels[2] = "Doctor Moon {down}"
     }
     if strange > 0 {
-      set labels[2] = "Shield {strange}"
+      set labels[3] = "Shield {strange}"
     }
     x = w - 24.0
-    for back_ in 0 to 2 {
-      i = 2 - back_
+    for back_ in 0 to 3 {
+      i = 3 - back_
       wide = canvas.text_width(upper(labels[i]), 14.0) + 32.0
       set x = x - wide
       color = look.dim
       if page == names[i] {
         set color = look.ink
         plate(x, 12.0, wide, 34.0, 8.0, look.main)
-      } else if i == 1 and down > 0 or i == 2 and strange > 0 {
+      } else if i == 2 and down > 0 or i == 3 and strange > 0 {
         set color = look.main
       }
       canvas.bold(true)
@@ -130,9 +143,17 @@ body App {
     set finger = y
     set start = y
     set dragged = false
+    set in_space = page == "space" and y > 80.0
+    if in_space {
+      emit space_touched(x, y)
+    }
   }
 
   on moved_to(x: real, y: real) {
+    if in_space {
+      emit space_moved(x, y)
+      return
+    }
     if abs(y - start) > 8.0 {
       set dragged = true
     }
@@ -143,6 +164,11 @@ body App {
   }
 
   on let_go(x: real, y: real) {
+    if in_space {
+      set in_space = false
+      emit space_let_go(x, y)
+      return
+    }
     if dragged {
       return
     }
@@ -150,11 +176,7 @@ body App {
     if what == "update" {
       emit update_wanted()
     } else if what != "" {
-      set page = what
-      if what != "boards" {
-        emit crew_page(what)
-      }
-      send self.redraw()
+      send self.open_page(what)
     } else if y > 80.0 and page == "boards" {
       emit boards_touched(x, y)
     } else if y > 80.0 and page == "shield" and mood == "fine" {
@@ -164,10 +186,21 @@ body App {
     }
   }
 
+  on open_page(what: text) {
+    set page = what
+    if what == "moon" or what == "shield" {
+      emit crew_page(what)
+    }
+    emit page_is(what)
+    send self.redraw()
+  }
+
   // Logs grow upwards, and lists downwards.
   on scroll_by(amount: real) {
     if page == "boards" {
       emit boards_scroll(amount)
+    } else if page == "space" {
+      emit space_scroll(0.0 - amount)
     } else if page == "moon" {
       emit crew_scroll(amount)
     } else {
@@ -183,12 +216,16 @@ body App {
   on letter(sign: text) {
     if page == "shield" {
       emit home_letter(sign)
+    } else if page == "space" {
+      emit space_letter(sign)
     }
   }
 
   on key(name: text) {
     if page == "shield" {
       emit home_key(name)
+    } else if page == "space" {
+      emit space_key(name)
     }
   }
 
@@ -208,6 +245,7 @@ mission {
   crew = launch Crew
   home = launch Home
   updates = launch Updates
+  space = launch Space
 
   link near.found -> boards.found
   link near.joined -> boards.met
@@ -224,6 +262,22 @@ mission {
   link clock.rang -> crew.rang
   link crew.looked -> home.news
   link crew.looked -> boards.looked
+  link crew.looked -> space.looked
+  link home.neighbours -> space.neighbours
+  link boards.fleet -> space.fleet
+  link space.ask_boards -> boards.tell_fleet
+  link space.redraw -> app.redraw
+  link space.open_page -> app.open_page
+  link clock.rang -> space.rang
+  link canvas.hovered -> space.hovered
+  link app.space_draw -> space.draw
+  link app.space_touched -> space.touched
+  link app.space_moved -> space.moved_to
+  link app.space_let_go -> space.let_go
+  link app.space_scroll -> space.scroll
+  link app.space_letter -> space.letter
+  link app.space_key -> space.key
+  link app.page_is -> space.page_is
   link crew.mood -> app.is_now
   link home.act -> crew.act
   link home.redraw -> app.redraw
@@ -265,4 +319,5 @@ mission {
   send crew.begin()
   send home.begin()
   send updates.begin()
+  send space.begin()
 }

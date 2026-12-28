@@ -1,0 +1,1790 @@
+// The solar system: all that belongs together, in three dimensions and as it is right now. The Core is the sun, Doctor Moon
+// watches from the edge, and programs, boards and devices go around. What is new begins as an asteroid without a
+// task. Everything can get another name, another task and another place. That only changes this map.
+use "look.peri"
+dock canvas, clock, files
+
+// Something on the map. Places are in units of space: the sun is about 1 wide, and Doctor Moon is 11 away.
+shape Orb {
+  // What it is outside of the map, such as "ward core", "board Kitchen" or "device 52:54:00:12:34:56".
+  key: text
+  // The name that it brought, and the one that it got here, or "".
+  own: text
+  name: text
+  // "sun", "guardian", "planet", "satellite", "station", "asteroid", "shield", "hidden", or "" for no task yet
+  role: text
+  // The key of what it goes around, or "" for the middle.
+  around: text
+  far: real
+  // Where on its way it is, in degrees, at the time 0. If it stands still, always.
+  phase: real
+  high: real
+  still: truth
+  // Whether it is there now, and how it is: "up", "frozen", "gone" or "strange"
+  here: truth
+  state: text
+  // What the others know about it.
+  facts: list of text
+  address: text
+  falls: whole
+  // When we saw its last rescue, in seconds, or a long time ago, and what kind it was: "" none, "spark" only a new start,
+  // "alone" the same while Doctor Moon was away, "copy" from a sealed copy, "pulse" woken, or "linux".
+  saved: real
+  kind: text
+  // Where it is now, in space and on the screen.
+  x: real
+  y: real
+  z: real
+  sx: real
+  sy: real
+  size: real
+  deep: real
+}
+
+// Where we look from.
+shape Eye {
+  yaw: real
+  pitch: real
+  back: real
+  // The middle of the picture, and how large everything is.
+  cx: real
+  cy: real
+  zoom: real
+}
+
+system_file = "system.txt"
+roles_ = "sun guardian planet satellite station asteroid shield hidden"
+
+body Space {
+  orbs = [] of Orb
+  // What we look at, what the mouse is on, and what it holds.
+  chosen = ""
+  over = ""
+  held = ""
+  press = ""
+  dragged = false
+  px = 0.0
+  py = 0.0
+  gx = 0.0
+  gy = 0.0
+  yaw = 25.0
+  pitch = 28.0
+  back = 26.0
+  shown = false
+  devices = true
+  all_ = false
+  // Whether time goes on in here, how far behind the real one it is, and when we stopped it.
+  moving = true
+  lag = 0.0
+  stopped = 0.0
+  // The next click says what this one goes around.
+  tying = false
+  typing = false
+  typed = ""
+  // The last checkup of Doctor Moon, and when his drones left for it. A deep one takes longer.
+  checked = ""
+  tour_at = -1000.0
+  deep = false
+  mood = "none"
+  first = true
+  spots = [] of Spot
+  emits redraw()
+  emits ask_boards()
+  emits open_page(name: text)
+
+  on begin() {
+    for line in split(files.read(system_file) else "", "\n") {
+      p = split(line, "\t")
+      if p[0] == "view" and length(p) == 6 {
+        set yaw = to_real(p[1]) else 25.0
+        set pitch = to_real(p[2]) else 28.0
+        set back = to_real(p[3]) else 26.0
+        set lag = to_real(p[4]) else 0.0
+        set devices = p[5] == "all"
+      } else if p[0] == "orb" and length(p) == 9 {
+        orb = new_orb(p[1], p[1])
+        set orb.role = p[2]
+        set orb.name = p[3]
+        set orb.around = p[4]
+        set orb.far = to_real(p[5]) else 6.0
+        set orb.phase = to_real(p[6]) else 0.0
+        set orb.high = to_real(p[7]) else 0.0
+        set orb.still = p[8] == "still"
+        add orb to orbs
+      }
+    }
+  }
+
+  on keep() {
+    much = "few"
+    if devices {
+      set much = "all"
+    }
+    out = ["view\t{yaw}\t{pitch}\t{back}\t{lag}\t{much}"]
+    for one in orbs {
+      how = "goes"
+      if one.still {
+        set how = "still"
+      }
+      add "orb\t{one.key}\t{one.role}\t{one.name}\t{one.around}\t{one.far}\t{one.phase}\t{one.high}\t{how}" to out
+    }
+    // All at once, so that a half one never stays.
+    files.save("{system_file}.new", join(out, "\n")) else {
+      return
+    }
+    files.move("{system_file}.new", system_file) else { }
+  }
+
+  on page_is(name: text) {
+    was = shown
+    set shown = name == "space"
+    if shown and not was {
+      emit ask_boards()
+      clock.ring("space", 0.03)
+      clock.ring("space boards", 1.0)
+    } else if was and not shown {
+      set typing = false
+      set tying = false
+      send self.keep()
+    }
+  }
+
+  on rang(what: text) {
+    if what == "space" and shown {
+      // Without anything that moves, a picture now and then is enough.
+      pause = 0.033
+      if not moving and held == "" and not busy_now(orbs, tour_at) {
+        set pause = 0.2
+      }
+      emit redraw()
+      clock.ring("space", pause)
+    } else if what == "space boards" and shown {
+      emit ask_boards()
+      clock.ring("space boards", 2.0)
+    }
+  }
+
+  // ---- what there is ----
+
+  // From crew.peri: the programs of Doctor Moon and the Core.
+  on looked(heard: text) {
+    for i in 0 to length(orbs) - 1 {
+      if starts(orbs[i].key, "ward ") {
+        set orbs[i].here = false
+      }
+    }
+    set mood = "none"
+    for line in split(heard, "\n") {
+      p = split(line, " ")
+      if p[0] == "state" and length(p) == 2 {
+        set mood = p[1]
+      } else if p[0] == "ward" and length(p) == 6 {
+        i = orb_at(orbs, "ward {p[1]}")
+        if i < 0 {
+          set i = length(orbs)
+          add new_ward(p[1], i) to orbs
+        }
+        set orbs[i].own = ward_name(p[1])
+        set orbs[i].here = true
+        set orbs[i].state = p[2]
+        if mood == "off" {
+          set orbs[i].state = "gone"
+        }
+        falls = to_whole(p[4]) else 0
+        if falls > orbs[i].falls {
+          set orbs[i].kind = rescue_of(heard, p[1])
+          if not first {
+            set orbs[i].saved = now_real()
+          }
+        }
+        set orbs[i].falls = falls
+        up = "Up for {long(to_whole(p[3]) else 0)}"
+        if orbs[i].state == "frozen" {
+          set up = "Frozen"
+        } else if orbs[i].state == "gone" {
+          set up = "Down"
+        }
+        times = "Not rescued today"
+        if falls == 1 {
+          set times = "Rescued once today"
+        } else if falls > 1 {
+          set times = "Rescued {falls} times today"
+        }
+        set orbs[i].facts = ["A program on this computer", up, times]
+      }
+    }
+    for line in split(heard, "\n") {
+      if starts(line, "checked ") and line != checked {
+        if checked != "" and shown {
+          set tour_at = now_real()
+          set deep = has(line, "deep")
+        }
+        set checked = line
+      }
+    }
+    set first = false
+  }
+
+  // From boards.peri, a line for each board: name, "here" or "gone", address, and what it says about itself.
+  on fleet(lines: list of text) {
+    for i in 0 to length(orbs) - 1 {
+      if starts(orbs[i].key, "board ") {
+        set orbs[i].here = false
+      }
+    }
+    for line in lines {
+      p = split(line, "\t")
+      i = orb_at(orbs, "board {p[0]}")
+      if i < 0 {
+        set i = length(orbs)
+        orb = new_orb("board {p[0]}", p[0])
+        set orb.far = 5.6 + scatter(orb.key, 7) * 1.8
+        set orb.high = scatter(orb.key, 3) * 0.6 - 0.3
+        add orb to orbs
+      }
+      set orbs[i].own = p[0]
+      set orbs[i].here = true
+      set orbs[i].address = p[2]
+      set orbs[i].state = "up"
+      if p[1] != "here" {
+        set orbs[i].state = "gone"
+      }
+      facts = ["A board of yours  ·  {p[2]}"]
+      for k in 3 to length(p) - 1 {
+        if p[k] != "" {
+          add p[k] to facts
+        }
+      }
+      set orbs[i].facts = facts
+    }
+  }
+
+  // From home.peri, a line for each device in the network: number, address, here, fine, name, what it is.
+  on neighbours(lines: list of text) {
+    for i in 0 to length(orbs) - 1 {
+      if starts(orbs[i].key, "device ") {
+        set orbs[i].here = false
+      }
+    }
+    for line in lines {
+      p = split(line, "\t")
+      twice = false
+      for one in orbs {
+        if starts(one.key, "board ") and one.address == p[1] and one.here {
+          set twice = true
+        }
+      }
+      i = orb_at(orbs, "device {p[0]}")
+      if twice {
+        skip
+      }
+      if i < 0 {
+        // Who isn't there and was never placed doesn't matter.
+        if p[2] != "here" {
+          skip
+        }
+        set i = length(orbs)
+        orb = new_orb("device {p[0]}", p[4])
+        set orb.far = 8.0 + scatter(orb.key, 7) * 2.0
+        set orb.high = scatter(orb.key, 3) * 1.2 - 0.6
+        add orb to orbs
+      }
+      set orbs[i].own = p[4]
+      set orbs[i].here = p[2] == "here" or orbs[i].role != ""
+      set orbs[i].address = p[1]
+      set orbs[i].state = "up"
+      if p[2] != "here" {
+        set orbs[i].state = "gone"
+      } else if p[3] != "fine" {
+        set orbs[i].state = "strange"
+      }
+      set orbs[i].facts = ["In your network  ·  {p[1]}", p[5]]
+    }
+  }
+
+  // ---- the mouse and the keys ----
+
+  on touched(x: real, y: real) {
+    set px = x
+    set py = y
+    set gx = x
+    set gy = y
+    set dragged = false
+    set press = spot_at(spots, x, y)
+    set held = ""
+    if press == "" {
+      set held = orb_under(orbs, x, y)
+    }
+  }
+
+  on moved_to(x: real, y: real) {
+    if abs(x - px) + abs(y - py) > 7.0 {
+      set dragged = true
+    }
+    if dragged and press == "" {
+      i = orb_at(orbs, held)
+      fixed = i < 0
+      if i >= 0 {
+        set fixed = orbs[i].role == "sun" or orbs[i].role == "shield"
+      }
+      if fixed {
+        set yaw = turned(yaw - (x - gx) * 0.35)
+        set pitch = max(6.0, min(86.0, pitch + (y - gy) * 0.3))
+      } else {
+        send self.carry(i, x, y)
+      }
+      emit redraw()
+    }
+    set gx = x
+    set gy = y
+  }
+
+  // Put it where the mouse points to, on its own height.
+  on carry(i: whole, x: real, y: real) {
+    eye = eye_of(yaw, pitch, back)
+    level = 0.0
+    mx = 0.0
+    mz = 0.0
+    k = orb_at(orbs, orbs[i].around)
+    if k >= 0 {
+      set level = orbs[k].y
+      set mx = orbs[k].x
+      set mz = orbs[k].z
+    }
+    at = on_level(eye, x, y, level + orbs[i].high)
+    if length(at) == 2 {
+      dx = at[0] - mx
+      dz = at[1] - mz
+      least = 1.6
+      most = 16.0
+      if k >= 0 {
+        set least = 0.5
+        set most = 4.0
+      }
+      set orbs[i].far = max(least, min(most, sqrt(dx * dx + dz * dz)))
+      set orbs[i].phase = phase_for(orbs[i], angle(dx, dz), time_now(moving, lag, stopped))
+      set chosen = orbs[i].key
+    }
+  }
+
+  on let_go(x: real, y: real) {
+    if dragged {
+      send self.keep()
+    } else if press != "" {
+      send self.act(press)
+    } else {
+      i = orb_at(orbs, chosen)
+      if tying and i >= 0 {
+        send self.tie(i, held)
+      } else {
+        set chosen = held
+      }
+      set tying = false
+      set typing = false
+    }
+    set held = ""
+    set press = ""
+    emit redraw()
+  }
+
+  on hovered(x: real, y: real) {
+    if shown {
+      now = orb_under(orbs, x, y)
+      if now != over {
+        set over = now
+        emit redraw()
+      }
+    }
+  }
+
+  on scroll(amount: real) {
+    set back = max(9.0, min(60.0, back * (1.0 + amount / 500.0)))
+    emit redraw()
+  }
+
+  // It goes around another one from now on, or around the middle.
+  on tie(i: whole, what: text) {
+    k = orb_at(orbs, what)
+    to_ = what
+    if k >= 0 {
+      if orbs[k].role == "sun" or orbs[k].role == "shield" {
+        set to_ = ""
+      }
+    }
+    // Two can't go around each other.
+    up = to_
+    while up != "" {
+      if up == orbs[i].key {
+        return
+      }
+      n = orb_at(orbs, up)
+      set up = ""
+      if n >= 0 {
+        set up = orbs[n].around
+      }
+    }
+    if to_ == orbs[i].around {
+      return
+    }
+    set orbs[i].around = to_
+    set orbs[i].high = 0.0
+    set orbs[i].far = 1.1 + scatter(orbs[i].key, 7) * 0.7
+    if to_ == "" {
+      set orbs[i].far = 5.0
+    }
+    send self.keep()
+  }
+
+  on act(what: text) {
+    i = orb_at(orbs, chosen)
+    now = time_now(moving, lag, stopped)
+    if what == "devices" {
+      set devices = not devices
+    } else if what == "hidden" {
+      set all_ = not all_
+    } else if what == "motion" {
+      if moving {
+        set stopped = now
+      } else {
+        // Go on where it stopped.
+        set lag = now_real() - stopped
+      }
+      set moving = not moving
+    } else if what == "view" {
+      set yaw = 25.0
+      set pitch = 28.0
+      set back = 26.0
+    } else if what == "close" {
+      set chosen = ""
+      set typing = false
+      set tying = false
+    } else if i < 0 {
+      return
+    } else if starts(what, "role ") {
+      set orbs[i].role = after_col(what, 5)
+      if orbs[i].role == "sun" or orbs[i].role == "shield" {
+        set orbs[i].around = ""
+      }
+      if orbs[i].role == "hidden" and not all_ {
+        set chosen = ""
+      }
+    } else if what == "rename" {
+      set typing = true
+      set tying = false
+      set typed = name_of(orbs[i])
+    } else if what == "keep" {
+      send self.name_it()
+    } else if what == "around" {
+      set tying = not tying
+      set typing = false
+    } else if what == "still" {
+      at = way(orbs[i], now)
+      set orbs[i].still = not orbs[i].still
+      set orbs[i].phase = phase_for(orbs[i], at, now)
+    } else if what == "higher" {
+      set orbs[i].high = min(6.0, orbs[i].high + 0.4)
+    } else if what == "lower" {
+      set orbs[i].high = max(-6.0, orbs[i].high - 0.4)
+    } else if what == "reset" {
+      fresh = first_place(orbs[i], i)
+      set orbs[i].role = fresh.role
+      set orbs[i].name = ""
+      set orbs[i].around = ""
+      set orbs[i].far = fresh.far
+      set orbs[i].phase = fresh.phase
+      set orbs[i].high = fresh.high
+      set orbs[i].still = false
+    } else if what == "replay" {
+      set orbs[i].saved = now_real()
+      if orbs[i].kind == "" {
+        set orbs[i].kind = "spark"
+      }
+    } else if what == "page" {
+      if starts(chosen, "board ") {
+        emit open_page("boards")
+      } else if starts(chosen, "device ") or chosen == "ward shield" {
+        emit open_page("shield")
+      } else {
+        emit open_page("moon")
+      }
+    }
+    send self.keep()
+  }
+
+  on name_it() {
+    i = orb_at(orbs, chosen)
+    if typing and i >= 0 {
+      set orbs[i].name = trim(replace(typed, "\t", " "))
+      if orbs[i].name == orbs[i].own {
+        set orbs[i].name = ""
+      }
+      send self.keep()
+    }
+    set typing = false
+    emit redraw()
+  }
+
+  on letter(sign: text) {
+    if typing and length(typed) < 28 {
+      set typed = "{typed}{sign}"
+      emit redraw()
+    }
+  }
+
+  on key(name: text) {
+    if typing and name == "backspace" {
+      set typed = part(typed, 0, max(0, length(typed) - 1))
+    } else if typing and name == "enter" {
+      send self.name_it()
+    } else if name == "escape" {
+      if not typing and not tying {
+        set chosen = ""
+      }
+      set typing = false
+      set tying = false
+    }
+    emit redraw()
+  }
+
+  // ---- the picture ----
+
+  on draw(look: Look, top_: real) {
+    now = time_now(moving, lag, stopped)
+    real_ = now_real()
+    eye = eye_of(yaw, pitch, back)
+    set orbs = placed_now(orbs, now, eye)
+    canvas.only(0.0, 82.0, canvas.width(), canvas.height() - 82.0)
+    draw_stars(look, eye)
+    line = [] of whole
+    suns = 0
+    shield = -1
+    loose = 0
+    away = 0
+    for i in 0 to length(orbs) - 1 {
+      one = orbs[i]
+      if one.here {
+        if one.role == "hidden" {
+          set away = away + 1
+        }
+        if one.role == "" {
+          set loose = loose + 1
+        }
+        seen = one.role != "hidden" or all_
+        if one.role == "" and starts(one.key, "device ") and not devices and one.state != "strange" {
+          set seen = false
+        }
+        if seen {
+          if one.role == "sun" {
+            set suns = suns + 1
+          }
+          if one.role == "shield" {
+            set shield = i
+          }
+          add i to line
+        }
+        if not seen {
+          // So that it can't be clicked.
+          set orbs[i].size = 0.0
+        }
+      } else {
+        set orbs[i].size = 0.0
+      }
+    }
+    for i in line {
+      draw_way(look, eye, orbs, i, orbs[i].key == chosen)
+    }
+    if suns == 1 {
+      draw_twin(look, eye, now)
+    }
+    // Those behind first.
+    order = [] of real
+    for i in line {
+      add 0.0 - orbs[i].deep to order
+    }
+    half_done = shield < 0
+    for step_ in 1 to length(line) {
+      best = -1
+      for k in 0 to length(line) - 1 {
+        if order[k] < 1000000.0 {
+          if best < 0 {
+            set best = k
+          } else if order[k] < order[best] {
+            set best = k
+          }
+        }
+      }
+      if best >= 0 {
+        if not half_done and order[best] > 0.0 - eye.back {
+          draw_shield(look, eye, as_patient(orbs[shield], real_), real_)
+          set half_done = true
+        }
+        set order[best] = 2000000.0
+        i = line[best]
+        if i != shield {
+          draw_patient(look, orbs[i], eye, real_)
+        }
+      }
+    }
+    if not half_done {
+      draw_shield(look, eye, as_patient(orbs[shield], real_), real_)
+    }
+    for i in line {
+      draw_rescue(look, orbs, i, real_)
+    }
+    draw_drones(look, eye, orbs, line, now, real_, tour_at, deep)
+    for i in line {
+      named = orbs[i].role != "" or starts(orbs[i].key, "board ") or orbs[i].state == "strange"
+      if named or orbs[i].key == chosen or orbs[i].key == over {
+        draw_label(look, orbs[i], orbs[i].key == chosen)
+      }
+    }
+    canvas.everywhere()
+    set spots = draw_bar(look, devices, moving, all_, away, loose, length(line), mood)
+    i = orb_at(orbs, chosen)
+    if i >= 0 {
+      if orbs[i].here {
+        for one in draw_panel(look, orbs, i, top_, tying, typing, typed) {
+          add one to spots
+        }
+      }
+    }
+  }
+}
+
+// ---- things and their places ----
+
+fn new_orb(key: text, own: text) -> Orb {
+  return Orb {
+    key = key,
+    own = own,
+    name = "",
+    role = "",
+    around = "",
+    far = 6.0,
+    phase = scatter(key, 1) * 360.0,
+    high = 0.0,
+    still = false,
+    here = false,
+    state = "up",
+    facts = [] of text,
+    address = "",
+    falls = 0,
+    saved = -1000.0,
+    kind = "",
+    x = 0.0,
+    y = 0.0,
+    z = 0.0,
+    sx = 0.0,
+    sy = 0.0,
+    size = 0.0,
+    deep = 0.0,
+  }
+}
+
+// The programs have a task from the start.
+fn new_ward(name: text, i: whole) -> Orb {
+  orb = new_orb("ward {name}", ward_name(name))
+  set orb.role = "satellite"
+  set orb.far = 3.6 + to_real(i mod 6) * 0.55
+  if name == "core" {
+    set orb.role = "sun"
+  } else if name == "doctor_moon" {
+    set orb.role = "guardian"
+    set orb.far = 11.0
+    set orb.high = 0.8
+  } else if name == "shield" {
+    set orb.role = "shield"
+  }
+  return orb
+}
+
+fn first_place(one: Orb, i: whole) -> Orb {
+  if starts(one.key, "ward ") {
+    return new_ward(after_col(one.key, 5), i)
+  }
+  orb = new_orb(one.key, one.own)
+  set orb.far = 8.0 + scatter(one.key, 7) * 2.0
+  set orb.high = scatter(one.key, 3) * 1.2 - 0.6
+  if starts(one.key, "board ") {
+    set orb.far = 5.6 + scatter(one.key, 7) * 1.8
+    set orb.high = scatter(one.key, 3) * 0.6 - 0.3
+  }
+  return orb
+}
+
+fn ward_name(name: text) -> text {
+  if name == "core" {
+    return "The Core"
+  } else if name == "doctor_moon" {
+    return "Doctor Moon"
+  } else if name == "house_server" {
+    return "House backup"
+  } else if name == "shield" {
+    return "Shield"
+  }
+  return name
+}
+
+fn name_of(one: Orb) -> text {
+  if one.name != "" {
+    return one.name
+  }
+  return one.own
+}
+
+fn orb_at(orbs: list of Orb, key: text) -> whole {
+  if key != "" {
+    for i in 0 to length(orbs) - 1 {
+      if orbs[i].key == key {
+        return i
+      }
+    }
+  }
+  return -1
+}
+
+// A number from 0 to 1 that is always the same for the same words.
+fn scatter(words: text, salt: whole) -> real {
+  signs = " 0123456789abcdefghijklmnopqrstuvwxyz:-_."
+  n = salt * 7919 + 17
+  for sign in letters(lower(words)) {
+    set n = (n * 31 + position(signs, sign) + 2) mod 100003
+  }
+  return to_real(n * 37 mod 1009) / 1009.0
+}
+
+// ---- time ----
+
+fn now_real() -> real {
+  return to_real(clock.now()) / 1000.0
+}
+
+fn time_now(moving: truth, lag: real, stopped: real) -> real {
+  if moving {
+    return now_real() - lag
+  }
+  return stopped
+}
+
+fn turned(degrees: real) -> real {
+  return degrees - to_real(floor(degrees / 360.0)) * 360.0
+}
+
+// Degrees in a second. Those further out are slower, as with real planets.
+fn speed_of(one: Orb) -> real {
+  if one.still {
+    return 0.0
+  }
+  if one.around != "" {
+    return 14.0 / (one.far * sqrt(one.far))
+  }
+  return 34.0 / (one.far * sqrt(one.far))
+}
+
+fn way(one: Orb, now: real) -> real {
+  return turned(one.phase + turned(speed_of(one) * now))
+}
+
+// What the phase has to be for it to be there now.
+fn phase_for(one: Orb, degrees: real, now: real) -> real {
+  return turned(degrees - turned(speed_of(one) * now))
+}
+
+// ---- space and the screen ----
+
+fn eye_of(yaw: real, pitch: real, back: real) -> Eye {
+  h = canvas.height()
+  return Eye {
+    yaw = yaw,
+    pitch = pitch,
+    back = back,
+    cx = canvas.width() / 2.0,
+    cy = 82.0 + (h - 82.0) * 0.44,
+    zoom = min(canvas.width(), (h - 82.0) * 1.5) * 0.95,
+  }
+}
+
+// Where a place in space is on the screen: x, y, how large one unit is there, and how far away it is.
+fn seen_from(eye: Eye, x: real, y: real, z: real) -> list of real {
+  a = x * cos(eye.yaw) + z * sin(eye.yaw)
+  b = z * cos(eye.yaw) - x * sin(eye.yaw)
+  up = y * cos(eye.pitch) + b * sin(eye.pitch)
+  deep = eye.back + b * cos(eye.pitch) - y * sin(eye.pitch)
+  s = eye.zoom / max(1.0, deep)
+  return [eye.cx + a * s, eye.cy - up * s, s, deep]
+}
+
+// The way back: the place at this height that is at x, y on the screen, or nothing.
+fn on_level(eye: Eye, x: real, y: real, level: real) -> list of real {
+  c = (eye.cy - y) / eye.zoom
+  below = sin(eye.pitch) - c * cos(eye.pitch)
+  if below < 0.03 {
+    return [] of real
+  }
+  b = (c * (eye.back - level * sin(eye.pitch)) - level * cos(eye.pitch)) / below
+  a = (x - eye.cx) / eye.zoom * (eye.back + b * cos(eye.pitch) - level * sin(eye.pitch))
+  return [a * cos(eye.yaw) - b * sin(eye.yaw), a * sin(eye.yaw) + b * cos(eye.yaw)]
+}
+
+fn width_of(one: Orb) -> real {
+  if one.role == "sun" {
+    return 0.62
+  } else if one.role == "guardian" {
+    return 0.42
+  } else if one.role == "planet" {
+    return 0.36 + scatter(one.key, 5) * 0.16
+  } else if one.role == "station" {
+    return 0.34
+  } else if one.role == "satellite" {
+    return 0.24
+  } else if starts(one.key, "board ") {
+    return 0.24
+  }
+  return 0.13 + scatter(one.key, 5) * 0.06
+}
+
+// All where they are now. Suns share the middle.
+fn placed_now(orbs: list of Orb, now: real, eye: Eye) -> list of Orb {
+  out = orbs
+  suns = 0
+  for i in 0 to length(out) - 1 {
+    if out[i].role == "sun" and out[i].here {
+      a = turned(now * 20.0) + to_real(suns) * 180.0
+      set out[i].x = cos(a) * 0.85
+      set out[i].y = 0.0
+      set out[i].z = sin(a) * 0.85
+      set suns = suns + 1
+    }
+  }
+  // Those around the middle first, then those around them, and so on.
+  done = [] of truth
+  for one in out {
+    add one.role == "sun" and one.here to done
+  }
+  for round_ in 0 to 5 {
+    for i in 0 to length(out) - 1 {
+      k = orb_at(out, out[i].around)
+      ready = k < 0
+      if k >= 0 {
+        set ready = done[k]
+      }
+      if ready and not done[i] {
+        a = way(out[i], now)
+        mx = 0.0
+        my = 0.0
+        mz = 0.0
+        if k >= 0 {
+          set mx = out[k].x
+          set my = out[k].y
+          set mz = out[k].z
+        }
+        set out[i].x = mx + cos(a) * out[i].far
+        set out[i].y = my + out[i].high
+        set out[i].z = mz + sin(a) * out[i].far
+        if out[i].role == "shield" {
+          // Its label is at the top.
+          set out[i].x = 0.0
+          set out[i].y = shield_width(out[i])
+          set out[i].z = 0.0
+        }
+        set done[i] = true
+      }
+    }
+  }
+  for i in 0 to length(out) - 1 {
+    s = seen_from(eye, out[i].x, out[i].y, out[i].z)
+    set out[i].sx = s[0]
+    set out[i].sy = s[1]
+    set out[i].size = max(2.5, s[2] * width_of(out[i]))
+    set out[i].deep = s[3]
+  }
+  return out
+}
+
+fn shield_width(one: Orb) -> real {
+  return max(1.8, 2.5 + one.high * 0.5)
+}
+
+// What is at this place of the screen, the nearest one if there are several.
+fn orb_under(orbs: list of Orb, x: real, y: real) -> text {
+  found = ""
+  best = 1000000.0
+  for one in orbs {
+    if one.here and one.size > 0.0 {
+      dx = one.sx - x
+      dy = one.sy - y
+      d = sqrt(dx * dx + dy * dy)
+      if d < max(13.0, one.size + 5.0) and d < best {
+        set best = d
+        set found = one.key
+      }
+    }
+  }
+  return found
+}
+
+// ---- drawing ----
+
+fn draw_stars(look: Look, eye: Eye) {
+  w = canvas.width()
+  h = canvas.height()
+  canvas.glow(w * 0.5, h * 0.52, w * 0.42, canvas.see_through(look.main, 0.1))
+  // Far away on a ball around us, so they turn along but never come closer.
+  for i in 0 to 599 {
+    a = to_real(i * 137 mod 360) + to_real(i) * 0.61
+    up = to_real(i * 71 mod 199) / 99.5 - 1.0
+    r = sqrt(max(0.0, 1.0 - up * up))
+    x = cos(a) * r
+    z = sin(a) * r
+    p = x * cos(eye.yaw) + z * sin(eye.yaw)
+    b = z * cos(eye.yaw) - x * sin(eye.yaw)
+    q = up * cos(eye.pitch) + b * sin(eye.pitch)
+    deep = b * cos(eye.pitch) - up * sin(eye.pitch)
+    if deep > 0.12 {
+      sx = eye.cx + p / deep * w * 0.55
+      sy = eye.cy - q / deep * w * 0.55
+      if sx > 0.0 and sx < w and sy > 82.0 and sy < h {
+        size = 1.0
+        ink = look.faint
+        if i mod 5 == 0 {
+          set size = 1.7
+          set ink = look.dim
+        }
+        if i mod 23 == 0 {
+          set size = 2.4
+          set ink = look.pale
+        }
+        canvas.box(sx, sy, size, size, ink)
+      }
+    }
+  }
+}
+
+// The circle that something goes along.
+fn draw_way(look: Look, eye: Eye, orbs: list of Orb, i: whole, chosen: truth) {
+  one = orbs[i]
+  if one.role == "sun" or one.role == "shield" or one.role == "" and not chosen {
+    return
+  }
+  mx = 0.0
+  my = one.high
+  mz = 0.0
+  k = orb_at(orbs, one.around)
+  if k >= 0 {
+    set mx = orbs[k].x
+    set my = orbs[k].y + one.high
+    set mz = orbs[k].z
+  }
+  ink = canvas.see_through(look.main, 0.26)
+  thick = 1.0
+  if chosen {
+    set ink = canvas.see_through(look.live, 0.8)
+    set thick = 1.6
+  }
+  canvas.new_path()
+  for step_ in 0 to 47 {
+    a = to_real(step_) * 7.5
+    s = seen_from(eye, mx + cos(a) * one.far, my, mz + sin(a) * one.far)
+    if step_ == 0 {
+      canvas.move_to(s[0], s[1])
+    } else {
+      canvas.line_to(s[0], s[1])
+    }
+  }
+  canvas.close_path()
+  canvas.stroke(thick, ink)
+  if chosen and abs(one.high) > 0.1 {
+    // How high it is.
+    s = seen_from(eye, one.x, one.y - one.high, one.z)
+    canvas.line(one.sx, one.sy, s[0], s[1], 1.0, ink)
+  }
+}
+
+// Where the second sun will be.
+fn draw_twin(look: Look, eye: Eye, now: real) {
+  a = turned(now * 20.0) + 180.0
+  s = seen_from(eye, cos(a) * 0.85, 0.0, sin(a) * 0.85)
+  r = s[2] * 0.62
+  for i in 0 to 11 {
+    canvas.new_path()
+    canvas.arc_to(s[0], s[1], r, to_real(i) * 30.0 + turned(now * 12.0), 14.0)
+    canvas.stroke(1.2, canvas.see_through(look.warn, 0.45))
+  }
+}
+
+fn draw_shield(look: Look, eye: Eye, one: Orb, now: real) {
+  r = shield_width(one)
+  s = seen_from(eye, 0.0, 0.0, 0.0)
+  ink = look.live
+  strong = 0.34
+  if one.state == "frozen" {
+    set ink = look.warn
+  } else if one.state == "gone" {
+    set ink = look.faint
+    set strong = 0.16
+  }
+  pulse = 0.5 + 0.5 * sin(turned(now * 60.0))
+  canvas.circle(s[0], s[1], r * s[2], canvas.see_through(ink, 0.035 + 0.02 * pulse))
+  canvas.ring(s[0], s[1], r * s[2], 1.5, canvas.see_through(ink, strong + 0.2 * pulse))
+  for level in [-0.55, 0.0, 0.55] {
+    wide = r * sqrt(1.0 - level * level)
+    canvas.new_path()
+    for step_ in 0 to 35 {
+      a = to_real(step_) * 10.0
+      p = seen_from(eye, cos(a) * wide, level * r, sin(a) * wide)
+      if step_ == 0 {
+        canvas.move_to(p[0], p[1])
+      } else {
+        canvas.line_to(p[0], p[1])
+      }
+    }
+    canvas.close_path()
+    canvas.stroke(1.0, canvas.see_through(ink, strong * 0.55))
+  }
+}
+
+fn draw_orb(look: Look, one: Orb, eye: Eye, now: real) {
+  x = one.sx
+  y = one.sy
+  r = one.size
+  // How bright: something that hangs flickers, and what is gone is dark.
+  gone = one.state == "gone"
+  frozen = one.state == "frozen"
+  flicker = 1.0
+  if frozen {
+    set flicker = 0.35 + 0.65 * abs(sin(turned(now * 260.0)))
+  }
+  if one.role == "sun" {
+    draw_sun(look, x, y, r, now, gone, frozen, flicker)
+    return
+  }
+  // The light comes from the middle.
+  c = seen_from(eye, 0.0, 0.0, 0.0)
+  dx = c[0] - x
+  dy = c[1] - y
+  d = max(1.0, sqrt(dx * dx + dy * dy))
+  set dx = dx / d
+  set dy = dy / d
+  if one.state == "strange" {
+    canvas.glow(x, y, r * 4.0 + 10.0, canvas.see_through(look.main, 0.5 + 0.4 * sin(turned(now * 200.0))))
+  }
+  if one.role == "guardian" {
+    if not gone {
+      canvas.glow(x, y, r * 2.6, canvas.see_through(look.live, 0.3 * flicker))
+    }
+    ball(x, y, r, dx, dy, tint(200, 206, 214, gone, flicker), tint(92, 100, 112, gone, flicker), tint(30, 34, 42, gone, flicker))
+    dark = canvas.see_through(canvas.color(40, 46, 56), 0.55)
+    canvas.circle(x - r * 0.35, y - r * 0.2, r * 0.18, dark)
+    canvas.circle(x + r * 0.28, y + r * 0.34, r * 0.24, dark)
+    canvas.circle(x + r * 0.2, y - r * 0.45, r * 0.12, dark)
+    // The sign of a doctor.
+    canvas.box(x + r * 0.95, y - r * 1.25, r * 0.22, r * 0.66, look.main)
+    canvas.box(x + r * 0.73, y - r * 1.03, r * 0.66, r * 0.22, look.main)
+  } else if one.role == "planet" {
+    kind = floor(scatter(one.key, 11) * 5.0)
+    rings = scatter(one.key, 13) > 0.6
+    if rings {
+      ellipse(x, y, r * 1.9, r * 0.55, 180.0, look, gone)
+    }
+    if kind == 0 {
+      ball(x, y, r, dx, dy, tint(255, 196, 120, gone, flicker), tint(196, 92, 58, gone, flicker), tint(58, 20, 20, gone, flicker))
+    } else if kind == 1 {
+      ball(x, y, r, dx, dy, tint(150, 236, 230, gone, flicker), tint(40, 130, 140, gone, flicker), tint(10, 36, 46, gone, flicker))
+    } else if kind == 2 {
+      ball(x, y, r, dx, dy, tint(255, 150, 160, gone, flicker), tint(178, 40, 62, gone, flicker), tint(50, 8, 18, gone, flicker))
+    } else if kind == 3 {
+      ball(x, y, r, dx, dy, tint(222, 186, 255, gone, flicker), tint(118, 78, 170, gone, flicker), tint(30, 18, 52, gone, flicker))
+    } else {
+      ball(x, y, r, dx, dy, tint(176, 204, 255, gone, flicker), tint(66, 98, 170, gone, flicker), tint(14, 22, 50, gone, flicker))
+    }
+    if rings {
+      ellipse(x, y, r * 1.9, r * 0.55, 0.0, look, gone)
+    }
+  } else if one.role == "station" {
+    metal = tint(214, 196, 196, gone, flicker)
+    canvas.ring(x, y, r, max(1.5, r * 0.2), metal)
+    turn_ = turned(now * 25.0)
+    for k in 0 to 2 {
+      a = turn_ + to_real(k) * 60.0
+      canvas.line(x - cos(a) * r * 0.9, y - sin(a) * r * 0.9, x + cos(a) * r * 0.9, y + sin(a) * r * 0.9, max(1.0, r * 0.1), metal)
+    }
+    canvas.circle(x, y, r * 0.34, tint(242, 54, 74, gone, flicker))
+  } else if one.role == "satellite" {
+    panel = tint(74, 120, 190, gone, flicker)
+    metal = tint(232, 214, 200, gone, flicker)
+    a = -24.0
+    ux = cos(a)
+    uy = sin(a)
+    canvas.line(x - ux * r * 1.5, y - uy * r * 1.5, x + ux * r * 1.5, y + uy * r * 1.5, max(1.0, r * 0.12), metal)
+    for side in [-1.0, 1.0] {
+      slab(x + ux * side * r * 1.15, y + uy * side * r * 1.15, r * 0.52, r * 0.42, a, panel)
+    }
+    slab(x, y, r * 0.42, r * 0.55, a, metal)
+    if not gone and now * 1.0 - to_real(floor(now)) < 0.25 {
+      canvas.glow(x, y - r * 0.8, r * 1.3 + 4.0, look.live)
+    }
+  } else {
+    rock = tint(150, 124, 118, gone, flicker)
+    shade = tint(74, 56, 56, gone, flicker)
+    if one.role == "" and starts(one.key, "device ") {
+      set rock = tint(112, 92, 92, gone, flicker)
+      set shade = tint(58, 44, 46, gone, flicker)
+    }
+    lump(x, y, r, one.key, turned(now * (8.0 + scatter(one.key, 9) * 14.0)), shade)
+    lump(x + dx * r * 0.18, y + dy * r * 0.18, r * 0.74, one.key, turned(now * (8.0 + scatter(one.key, 9) * 14.0)), rock)
+  }
+  if gone {
+    canvas.ring(x, y, r + 4.0, 1.5, canvas.see_through(look.main, 0.8))
+  } else if frozen {
+    canvas.ring(x, y, r + 4.0, 1.5, canvas.see_through(look.warn, flicker))
+  }
+}
+
+fn draw_sun(look: Look, x: real, y: real, r: real, now: real, gone: truth, frozen: truth, flicker: real) {
+  if gone {
+    canvas.circle(x, y, r, canvas.color(40, 14, 16))
+    canvas.ring(x, y, r, 2.0, look.main)
+    return
+  }
+  rim = canvas.color(242, 54, 74)
+  hot = canvas.color(255, 150, 66)
+  white = canvas.color(255, 236, 190)
+  if frozen {
+    set rim = canvas.color(126, 112, 120)
+    set hot = canvas.color(176, 168, 176)
+    set white = canvas.color(226, 224, 230)
+  }
+  breath = 1.0 + 0.05 * sin(turned(now * 70.0))
+  canvas.glow(x, y, r * 4.6 * breath, canvas.see_through(rim, 0.55 * flicker))
+  canvas.glow(x, y, r * 2.3 * breath, canvas.see_through(hot, 0.8 * flicker))
+  canvas.circle(x, y, r, rim)
+  canvas.circle(x, y, r * 0.88, hot)
+  canvas.glow(x, y, r * 0.95, white)
+}
+
+// A ball that is lit from one side.
+fn ball(x: real, y: real, r: real, dx: real, dy: real, light: whole, base: whole, night: whole) {
+  canvas.circle(x, y, r, night)
+  canvas.circle(x + dx * r * 0.13, y + dy * r * 0.13, r * 0.86, base)
+  canvas.glow(x + dx * r * 0.42, y + dy * r * 0.42, r * 0.66, light)
+}
+
+// The color as it is now.
+fn tint(red: whole, green: whole, blue: whole, gone: truth, share: real) -> whole {
+  if gone {
+    n = (red + green + blue) / 12
+    return canvas.color(n + 12, n + 4, n + 5)
+  }
+  return canvas.color(round(to_real(red) * share), round(to_real(green) * share), round(to_real(blue) * share))
+}
+
+// Half of the ring of a planet: the one behind it, or the one in front.
+fn ellipse(x: real, y: real, wide: real, high: real, from: real, look: Look, gone: truth) {
+  ink = canvas.see_through(look.string, 0.75)
+  if gone {
+    set ink = look.lifted
+  }
+  canvas.new_path()
+  for step_ in 0 to 16 {
+    a = from + to_real(step_) * 11.25
+    if step_ == 0 {
+      canvas.move_to(x + cos(a) * wide, y + sin(a) * high)
+    } else {
+      canvas.line_to(x + cos(a) * wide, y + sin(a) * high)
+    }
+  }
+  canvas.stroke(max(1.5, high * 0.3), ink)
+}
+
+// A box that is turned around its middle.
+fn slab(x: real, y: real, wide: real, high: real, degrees: real, color: whole) {
+  ux = cos(degrees)
+  uy = sin(degrees)
+  canvas.new_path()
+  canvas.move_to(x - ux * wide + uy * high, y - uy * wide - ux * high)
+  canvas.line_to(x + ux * wide + uy * high, y + uy * wide - ux * high)
+  canvas.line_to(x + ux * wide - uy * high, y + uy * wide + ux * high)
+  canvas.line_to(x - ux * wide - uy * high, y - uy * wide + ux * high)
+  canvas.close_path()
+  canvas.fill(color)
+}
+
+// A rock. Each has a shape of its own.
+fn lump(x: real, y: real, r: real, key: text, turn: real, color: whole) {
+  salt = floor(scatter(key, 21) * 97.0)
+  canvas.new_path()
+  for i in 0 to 8 {
+    a = turn + to_real(i) * 40.0
+    far = r * (0.78 + to_real((salt + i * 53) mod 17) / 17.0 * 0.42)
+    if i == 0 {
+      canvas.move_to(x + cos(a) * far, y + sin(a) * far)
+    } else {
+      canvas.line_to(x + cos(a) * far, y + sin(a) * far)
+    }
+  }
+  canvas.close_path()
+  canvas.fill(color)
+}
+
+fn draw_label(look: Look, one: Orb, chosen: truth) {
+  words = shorten(name_of(one), 12.0, 190.0)
+  ink = look.dim
+  if one.state == "gone" or one.state == "strange" {
+    set ink = look.main
+  } else if one.state == "frozen" {
+    set ink = look.warn
+  }
+  if chosen {
+    set ink = look.live
+  }
+  if one.role == "shield" {
+    middle(words, one.sx - 100.0, one.sy - 20.0, 200.0, 12.0, ink)
+    return
+  }
+  middle(words, one.sx - 100.0, one.sy + one.size + 7.0, 200.0, 12.0, ink)
+  if chosen {
+    // The corners of a frame.
+    r = one.size + 9.0
+    for sx in [-1.0, 1.0] {
+      for sy in [-1.0, 1.0] {
+        canvas.line(one.sx + sx * r, one.sy + sy * r, one.sx + sx * (r - 7.0), one.sy + sy * r, 1.6, look.live)
+        canvas.line(one.sx + sx * r, one.sy + sy * r, one.sx + sx * r, one.sy + sy * (r - 7.0), 1.6, look.live)
+      }
+    }
+  }
+}
+
+// What can be done with all of it, at the bottom.
+fn draw_bar(look: Look, devices: truth, moving: truth, all_: truth, away: whole, loose: whole, count: whole, mood: text) -> list of Spot {
+  out = [] of Spot
+  w = canvas.width()
+  y = canvas.height() - 50.0
+  say = "Drag to turn, wheel to zoom. Click something, or drag it to its place"
+  if mood == "none" {
+    set say = "The sun appears when Doctor Moon is on duty: see his page"
+  }
+  canvas.write(say, 24.0, 114.0, 12.0, look.faint)
+  if loose > 0 {
+    canvas.write("{loose} without a task yet", 24.0, 94.0, 13.0, look.dim)
+  } else if count > 0 {
+    canvas.write("Everything has its task", 24.0, 94.0, 13.0, look.live)
+  }
+  names = ["motion", "devices", "view", "hidden"]
+  labels = ["Stop time", "Hide devices", "Reset view", "Show hidden {away}"]
+  if not moving {
+    set labels[0] = "Go on"
+  }
+  if not devices {
+    set labels[1] = "Show devices"
+  }
+  if all_ {
+    set labels[3] = "Hide hidden"
+  }
+  x = 24.0
+  for i in 0 to 3 {
+    if i < 3 or away > 0 {
+      how = "plain"
+      if i == 0 and not moving {
+        set how = "strong"
+      }
+      wide = canvas.text_width(labels[i], 13.0) + 36.0
+      if x + wide < w {
+        add button(look, names[i], labels[i], how, x, y, wide, 34.0) to out
+      }
+      set x = x + wide + 10.0
+    }
+  }
+  return out
+}
+
+// About the one that we look at, on the right.
+fn draw_panel(look: Look, orbs: list of Orb, i: whole, top_: real, tying: truth, typing: truth, typed: text) -> list of Spot {
+  out = [] of Spot
+  one = orbs[i]
+  wide = 296.0
+  x = canvas.width() - wide - 16.0
+  y = top_
+  high = min(canvas.height() - top_ - 16.0, 506.0)
+  // Nothing behind it can be clicked.
+  add Spot { name = "panel", x = x, y = y, wide = wide, high = high } to out
+  plate(x, y, wide, high, 14.0, canvas.see_through(look.plate, 0.94))
+  canvas.box(x, y + 14.0, 3.0, high - 14.0, look.live)
+  left = x + 18.0
+  room = wide - 36.0
+  if typing {
+    canvas.box(left, y + 14.0, room - 74.0, 32.0, look.night)
+    canvas.box(left, y + 45.0, room - 74.0, 1.0, look.main)
+    canvas.write(shorten("{typed}_", 14.0, room - 84.0), left + 8.0, y + 20.0, 14.0, look.pale)
+    add button(look, "keep", "Keep", "strong", left + room - 68.0, y + 15.0, 68.0, 30.0) to out
+  } else {
+    heavy(shorten(name_of(one), 17.0, room - 40.0), left, y + 16.0, 17.0, look.pale)
+    add button(look, "close", "X", "plain", left + room - 30.0, y + 14.0, 30.0, 28.0) to out
+  }
+  set y = y + 52.0
+  say = "Fine"
+  ink = look.live
+  if one.state == "frozen" {
+    set say = "Frozen"
+    set ink = look.warn
+  } else if one.state == "gone" {
+    set say = "Not there"
+    set ink = look.main
+  } else if one.state == "strange" {
+    set say = "New here. The shield wants you to look"
+    set ink = look.main
+  }
+  canvas.circle(left + 4.0, y + 9.0, 4.0, ink)
+  canvas.write(say, left + 16.0, y, 13.0, ink)
+  set y = y + 22.0
+  lines = 0
+  if name_of(one) != one.own {
+    canvas.write(shorten("Really: {one.own}", 12.0, room), left, y, 12.0, look.dim)
+    set y = y + 18.0
+    set lines = 1
+  }
+  for fact in one.facts {
+    for row in rows_of(fact, 12.0, room) {
+      if lines < 5 {
+        canvas.write(row, left, y, 12.0, look.dim)
+        set y = y + 17.0
+        set lines = lines + 1
+      }
+    }
+  }
+  // From here on all is always at the same place, whatever there is to say above.
+  set y = top_ + 176.0
+  task = "Its task"
+  if one.role == "" {
+    set task = "No task yet. Choose one"
+  }
+  canvas.write(upper(task), left, y, 11.0, look.faint)
+  set y = y + 18.0
+  half = (room - 8.0) / 2.0
+  names = split(roles_, " ")
+  for k in 0 to length(names) - 1 {
+    how = "plain"
+    if names[k] == one.role {
+      set how = "strong"
+    }
+    word = "{upper(part(names[k], 0, 1))}{after_col(names[k], 1)}"
+    add button(look, "role {names[k]}", word, how, left + to_real(k mod 2) * (half + 8.0), y + to_real(k / 2) * 34.0, half, 28.0) to out
+  }
+  set y = y + 146.0
+  goes = "Goes around the middle"
+  k = orb_at(orbs, one.around)
+  if k >= 0 {
+    set goes = "Goes around {name_of(orbs[k])}"
+  }
+  if tying {
+    set goes = "Now click what it goes around"
+  }
+  if one.role != "sun" and one.role != "shield" {
+    color = look.faint
+    if tying {
+      set color = look.warn
+    }
+    canvas.write(shorten(goes, 12.0, room), left, y, 12.0, color)
+    set y = y + 20.0
+    how = "plain"
+    if tying {
+      set how = "strong"
+    }
+    add button(look, "around", "Goes around", how, left, y, half, 28.0) to out
+    label = "Stand still"
+    if one.still {
+      set label = "Move again"
+    }
+    add button(look, "still", label, "plain", left + half + 8.0, y, half, 28.0) to out
+    set y = y + 34.0
+  }
+  if one.role != "sun" {
+    up = "Higher"
+    down = "Lower"
+    if one.role == "shield" {
+      set up = "Larger"
+      set down = "Smaller"
+    }
+    add button(look, "higher", up, "plain", left, y, half, 28.0) to out
+    add button(look, "lower", down, "plain", left + half + 8.0, y, half, 28.0) to out
+    set y = y + 34.0
+  }
+  third = (room - 16.0) / 3.0
+  add button(look, "rename", "Rename", "plain", left, y, third, 28.0) to out
+  add button(look, "page", "Its page", "plain", left + third + 8.0, y, third, 28.0) to out
+  add button(look, "reset", "Reset", "plain", left + (third + 8.0) * 2.0, y, third, 28.0) to out
+  if one.falls > 0 {
+    add button(look, "replay", "Show its last rescue", "plain", left, y + 34.0, room, 28.0) to out
+  }
+  return out
+}
+
+// ---- rescues ----
+
+// What kind of rescue the last one of a program was. The logs say it.
+fn rescue_of(heard: text, name: text) -> text {
+  kind = "spark"
+  for line in split(heard, "\n") {
+    if starts(line, "log ") and has(line, "  {name} is up again") {
+      set kind = "spark"
+      if has(line, "doctor is back") {
+        set kind = "alone"
+      } else if has(line, "I woke it") {
+        set kind = "pulse"
+      } else if has(line, "Linux") {
+        set kind = "linux"
+      } else if has(line, "sealed copy") or has(line, "version before") or has(line, "from my copy") or has(line, "an earlier") {
+        set kind = "copy"
+      }
+    }
+  }
+  return kind
+}
+
+// How long the picture of a rescue takes, and when in it the patient lights up again, in seconds.
+fn rescue_time(kind: text) -> real {
+  if kind == "copy" {
+    return 9.5
+  } else if kind == "pulse" {
+    return 6.0
+  }
+  return 6.5
+}
+
+fn awake_at(kind: text) -> real {
+  if kind == "copy" {
+    return 6.2
+  } else if kind == "pulse" {
+    return 3.4
+  } else if kind == "linux" {
+    return 2.4
+  } else if kind == "alone" {
+    return 1.3
+  }
+  return 2.7
+}
+
+fn busy_now(orbs: list of Orb, tour_at: real) -> truth {
+  now = now_real()
+  for one in orbs {
+    if now - one.saved < 10.0 {
+      return true
+    }
+  }
+  return now - tour_at < 14.0
+}
+
+// In the picture of a rescue it is still down at first, even if it came back long ago.
+fn as_patient(one: Orb, now: real) -> Orb {
+  out = one
+  since = now - one.saved
+  if since >= 0.0 and since < awake_at(one.kind) {
+    set out.state = "gone"
+    if one.kind == "pulse" {
+      set out.state = "frozen"
+    }
+  }
+  return out
+}
+
+fn draw_patient(look: Look, one: Orb, eye: Eye, now: real) {
+  since = now - one.saved
+  draw_orb(look, as_patient(one, now), eye, now)
+  if one.kind == "copy" and since > 1.6 and since < awake_at("copy") {
+    // The copy fills it from below.
+    share = (since - 1.6) / (awake_at("copy") - 1.6)
+    r = one.size * 1.35
+    top_ = one.sy + r - 2.0 * r * share
+    from = max(82.0, top_)
+    canvas.only(one.sx - r * 1.6, from, r * 3.2, max(1.0, one.sy + r - from))
+    draw_orb(look, one, eye, now)
+    canvas.only(0.0, 82.0, canvas.width(), canvas.height() - 82.0)
+    canvas.line(one.sx - r, top_, one.sx + r, top_, 1.5, canvas.see_through(look.live, 0.9))
+  }
+}
+
+// The first one with this task that is there, or -1.
+fn with_task(orbs: list of Orb, role: text) -> whole {
+  for i in 0 to length(orbs) - 1 {
+    if orbs[i].role == role and orbs[i].here and orbs[i].size > 0.0 {
+      return i
+    }
+  }
+  return -1
+}
+
+fn draw_rescue(look: Look, orbs: list of Orb, i: whole, now: real) {
+  one = orbs[i]
+  since = now - one.saved
+  if since < 0.0 or since > rescue_time(one.kind) {
+    return
+  }
+  x = one.sx
+  y = one.sy
+  r = one.size
+  if one.role == "shield" {
+    // Its place is the label at the top. The rescue goes to its middle.
+    k = with_task(orbs, "sun")
+    if k >= 0 {
+      set x = orbs[k].sx
+      set y = orbs[k].sy
+      set r = orbs[k].size * 2.2
+    }
+  }
+  // Who helps: Doctor Moon, or the sun for him. The light for a new start always comes from the sun.
+  moon = with_task(orbs, "guardian")
+  sun = with_task(orbs, "sun")
+  doctor = moon
+  if doctor == i {
+    set doctor = sun
+  }
+  back_ = awake_at(one.kind)
+  if since < 1.5 and doctor >= 0 and (one.kind == "copy" or one.kind == "spark") {
+    draw_scan(look, orbs[doctor].sx, orbs[doctor].sy, x, y, r, since / 1.5)
+  }
+  if one.kind == "copy" and doctor >= 0 {
+    if since > 1.2 and since < back_ + 0.6 {
+      draw_stream(look, orbs[doctor].sx, orbs[doctor].sy, x, y, since - 1.2, back_ - 0.6)
+    }
+  } else if one.kind == "pulse" {
+    if since < back_ and doctor >= 0 {
+      draw_beat(look, orbs[doctor].sx, orbs[doctor].sy, x, y, since, 0.0, 1.0)
+      // Three strong ones, as from a doctor who has to wake a heart.
+      hit = since * 0.9 - to_real(floor(since * 0.9))
+      if hit < 0.25 {
+        canvas.glow(x, y, r * 3.0, canvas.see_through(look.pale, 0.8 - hit * 3.0))
+      }
+    }
+  } else if one.kind == "linux" {
+    // From outside of the system.
+    if since < back_ {
+      u = since / back_
+      fx = 20.0 + (x - 20.0) * u
+      fy = 90.0 + (y - 90.0) * u
+      for k in 0 to 14 {
+        b = to_real(k) / 14.0
+        canvas.circle(fx - (x - 20.0) * 0.16 * b, fy - (y - 90.0) * 0.16 * b, 5.0 * (1.0 - b) + 1.0, canvas.see_through(look.pale, 0.8 * (1.0 - b)))
+      }
+      canvas.glow(fx, fy, 26.0, look.live)
+    }
+  } else if sun >= 0 and sun != i {
+    from = back_ - 1.2
+    if since > from and since < back_ {
+      draw_spark(orbs[sun].sx, orbs[sun].sy, x, y, (since - from) / 1.2)
+    }
+  }
+  if since > back_ {
+    gone = (since - back_) / (rescue_time(one.kind) - back_)
+    if doctor >= 0 and one.kind != "alone" and one.kind != "linux" {
+      draw_beat(look, orbs[doctor].sx, orbs[doctor].sy, x, y, since, 0.35, 1.0 - gone)
+    }
+    if gone < 0.6 {
+      canvas.ring(x, y, r + 5.0 + gone * 90.0, 2.5, canvas.see_through(look.live, 1.0 - gone / 0.6))
+    }
+  }
+}
+
+// He looks at it: a ring of light goes down over it, and back up.
+fn draw_scan(look: Look, fx: real, fy: real, x: real, y: real, r: real, share: real) {
+  at = y - cos(share * 360.0) * r * 1.15
+  wide = r * 1.5 + 4.0
+  canvas.new_path()
+  canvas.move_to(fx, fy)
+  canvas.line_to(x - wide, at)
+  canvas.line_to(x + wide, at)
+  canvas.close_path()
+  canvas.fill(canvas.see_through(look.live, 0.1))
+  canvas.new_path()
+  for step_ in 0 to 23 {
+    a = to_real(step_) * 15.0
+    if step_ == 0 {
+      canvas.move_to(x + cos(a) * wide, at + sin(a) * wide * 0.24)
+    } else {
+      canvas.line_to(x + cos(a) * wide, at + sin(a) * wide * 0.24)
+    }
+  }
+  canvas.close_path()
+  canvas.stroke(1.8, look.live)
+}
+
+// A place on the bow between two others: x, y, and which way is across it.
+fn on_bow(fx: real, fy: real, x: real, y: real, u: real) -> list of real {
+  dx = x - fx
+  dy = y - fy
+  d = max(1.0, sqrt(dx * dx + dy * dy))
+  mx = (fx + x) / 2.0 - dy * 0.22
+  my = (fy + y) / 2.0 + dx * 0.22
+  v = 1.0 - u
+  px = v * v * fx + 2.0 * v * u * mx + u * u * x
+  py = v * v * fy + 2.0 * v * u * my + u * u * y
+  return [px, py, 0.0 - dy / d, dx / d]
+}
+
+// The sealed copy on its way, piece by piece, in two strands that wind around each other.
+fn draw_stream(look: Look, fx: real, fy: real, x: real, y: real, since: real, lasts: real) {
+  head = min(1.0, since / 1.3)
+  tail = max(0.0, (since - lasts + 1.3) / 1.3)
+  for i in 0 to 47 {
+    u = to_real(i) / 48.0 + since * 0.35
+    set u = u - to_real(floor(u))
+    if u < head and u > tail {
+      p = on_bow(fx, fy, x, y, u)
+      // Narrow at both ends.
+      far = sin(u * 180.0) * 11.0 + 1.0
+      turn = u * 1300.0
+      for side in 0 to 1 {
+        a = sin(turned(turn + to_real(side) * 180.0))
+        near_ = 0.5 + 0.5 * cos(turned(turn + to_real(side) * 180.0))
+        size = 2.0 + near_ * 2.4
+        ink = look.live
+        if (i + side) mod 3 == 0 {
+          set ink = look.pale
+        }
+        canvas.box(p[0] + p[2] * far * a - size / 2.0, p[1] + p[3] * far * a - size / 2.0, size, size, canvas.see_through(ink, 0.35 + 0.65 * near_))
+      }
+      if i mod 4 == 0 {
+        a = sin(turned(turn)) * far
+        canvas.line(p[0] + p[2] * a, p[1] + p[3] * a, p[0] - p[2] * a, p[1] - p[3] * a, 1.0, canvas.see_through(look.live, 0.25))
+      }
+    }
+  }
+}
+
+// A light from the sun that starts it again.
+fn draw_spark(fx: real, fy: real, x: real, y: real, u: real) {
+  for k in 0 to 11 {
+    v = u - to_real(k) * 0.022
+    if v > 0.0 {
+      p = on_bow(fx, fy, x, y, v)
+      canvas.circle(p[0], p[1], 5.0 - to_real(k) * 0.36, canvas.see_through(canvas.color(255, 200, 110), 1.0 - to_real(k) / 12.0))
+    }
+  }
+  p = on_bow(fx, fy, x, y, u)
+  canvas.glow(p[0], p[1], 24.0, canvas.color(255, 170, 80))
+}
+
+// A heartbeat between them. 'flat' says how much of the line is still.
+fn draw_beat(look: Look, fx: real, fy: real, x: real, y: real, since: real, flat: real, strong: real) {
+  dx = x - fx
+  dy = y - fy
+  d = max(1.0, sqrt(dx * dx + dy * dy))
+  canvas.new_path()
+  steps = 90
+  for i in 0 to steps {
+    u = to_real(i) / to_real(steps)
+    v = u * d / 170.0 - since * 0.9
+    set v = v - to_real(floor(v))
+    // Small, high up, deep down, small, and quiet for the rest.
+    up = 0.0
+    if v < 0.06 {
+      set up = v / 0.06 * 0.2
+    } else if v < 0.12 {
+      set up = 0.2 - (v - 0.06) / 0.06 * 0.4
+    } else if v < 0.18 {
+      set up = (v - 0.12) / 0.06 * 1.2 - 0.2
+    } else if v < 0.26 {
+      set up = 1.0 - (v - 0.18) / 0.08 * 1.5
+    } else if v < 0.32 {
+      set up = (v - 0.26) / 0.06 * 0.5 - 0.5
+    }
+    // Not where they are themselves.
+    set up = up * 20.0 * min(1.0, min(u, 1.0 - u) * 6.0) * (1.0 - flat * 0.4)
+    px = fx + dx * u + dy / d * up
+    py = fy + dy * u - dx / d * up
+    if i == 0 {
+      canvas.move_to(px, py)
+    } else {
+      canvas.line_to(px, py)
+    }
+  }
+  canvas.stroke(2.0, canvas.see_through(look.live, max(0.0, min(1.0, strong)) * 0.85))
+}
+
+// ---- the drones ----
+
+// They stay around Doctor Moon, and fly to the programs when he really has a look at them: every 30 seconds.
+fn draw_drones(look: Look, eye: Eye, orbs: list of Orb, line: list of whole, now: real, real_: real, tour_at: real, deep: truth) {
+  moon = with_task(orbs, "guardian")
+  if moon < 0 {
+    return
+  }
+  if orbs[moon].state == "gone" {
+    return
+  }
+  // Those that he looks after.
+  sick = [] of whole
+  for i in line {
+    if starts(orbs[i].key, "ward ") and i != moon {
+      add i to sick
+    }
+  }
+  stay = 3.0
+  if deep {
+    set stay = 6.0
+  }
+  m = orbs[moon]
+  for n in 0 to min(6, max(3, length(sick))) - 1 {
+    a = turned(now * 38.0) + to_real(n) * 360.0 / to_real(min(6, max(3, length(sick))))
+    hx = m.x + cos(a) * 1.0
+    hy = m.y + sin(turned(a * 2.0 + to_real(n) * 70.0)) * 0.3 + 0.1
+    hz = m.z + sin(a) * 1.0
+    since = real_ - tour_at - to_real(n) * 0.35
+    out = 0.0
+    to_ = m
+    if n < length(sick) and since > 0.0 {
+      set to_ = orbs[sick[n]]
+      if since < 2.4 {
+        set out = since / 2.4
+      } else if since < 2.4 + stay {
+        set out = 1.0
+      } else if since < 4.8 + stay {
+        set out = (4.8 + stay - since) / 2.4
+      }
+      set out = out * out * (3.0 - 2.0 * out)
+    }
+    if out > 0.0 {
+      // Around the patient. The shield is large, so they go around outside of it.
+      far = 0.62
+      tx = to_.x
+      ty = to_.y
+      tz = to_.z
+      if to_.role == "sun" {
+        set far = 1.05
+      } else if to_.role == "shield" {
+        set far = to_.y + 0.25
+        set ty = 0.0
+      }
+      b = turned(since * 120.0)
+      set hx = hx + (tx + cos(b) * far - hx) * out
+      set hy = hy + (ty + 0.15 - hy) * out
+      set hz = hz + (tz + sin(b) * far - hz) * out
+    }
+    s = seen_from(eye, hx, hy, hz)
+    size = max(2.2, s[2] * 0.075)
+    if out >= 1.0 {
+      // A thin light on what it looks at.
+      blink = 0.35 + 0.35 * sin(turned(real_ * 500.0 + to_real(n) * 90.0))
+      if to_.role != "shield" {
+        canvas.line(s[0], s[1], to_.sx, to_.sy, 1.0, canvas.see_through(look.live, blink))
+      }
+    }
+    draw_drone(look, s[0], s[1], size, as_patient(orbs[moon], real_).state != "up", real_ + to_real(n) * 0.3)
+  }
+}
+
+fn draw_drone(look: Look, x: real, y: real, size: real, frozen: truth, now: real) {
+  metal = look.pale
+  light_ = look.live
+  if frozen {
+    set metal = look.faint
+    set light_ = look.warn
+  }
+  canvas.line(x - size * 1.9, y - size * 0.7, x + size * 1.9, y - size * 0.7, max(1.0, size * 0.35), metal)
+  for side in [-1.0, 1.0] {
+    canvas.line(x + side * size * 1.9 - size * 0.9, y - size * 1.2, x + side * size * 1.9 + size * 0.9, y - size * 1.2, 1.0, canvas.see_through(metal, 0.6))
+  }
+  canvas.circle(x, y, size, metal)
+  canvas.circle(x, y + size * 0.15, size * 0.5, light_)
+  if not frozen {
+    canvas.glow(x, y, size * 3.4, canvas.see_through(light_, 0.3 + 0.15 * sin(turned(now * 240.0))))
+  }
+}

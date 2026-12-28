@@ -15,43 +15,60 @@ command -v systemctl >/dev/null || fail "this Linux has no systemd, which has to
 mkdir -p "$to" "$(dirname "$unit")" || fail "I can't make the folder $to"
 
 on=no
+# Before v1.3.0 Doctor Moon started the programs himself, and now the Core does. The two kinds can't work together, so then
+# all of them change at once instead of one after the other.
+if [ -e "$to/core" ] && [ "$(cat "$to/layout" 2>/dev/null)" != 2 ]; then
+  say 5 "From now on the Core runs everything. Stopping for a moment to change that"
+  systemctl --user stop doctor-moon 2>/dev/null
+fi
 [ "$(systemctl --user is-active doctor-moon 2>/dev/null)" = active ] && on=yes
 if [ "$on" = no ]; then
   say 10 "Putting the programs into $to"
   for one in $all; do
     put "$one" || fail "$one can't be written"
   done
-  # Copies of an older kind would be put back.
+  # The sealed copies are of the ones before and would be put back. Doctor Moon and the Core make new ones when they start.
+  # What the programs remember stays, and so do its copies.
   for one in $all; do
-    rm -f "$to/new/$one"
+    rm -f "$to/new/$one" "$to/moon/$one.1" "$to/moon/$one.2" "$to/moon/$one.new" "$to/core_keeps/$one.1" "$to/core_keeps/$one.2" "$to/core_keeps/$one.new"
   done
+  rm -rf "$to/spare"
+  rm -f "$to/moon/list.1" "$to/moon/list.2" "$to/core_keeps/list.1" "$to/core_keeps/list.2"
+  echo 2 > "$to/layout"
 else
   for one in $all; do
     [ -e "$to/$one" ] || { say 5 "Adding $one"; put "$one"; }
   done
 fi
-# What the shield needs to find out what devices are.
-for one in ears.py makers.txt; do
+# What the shield needs to find out what devices are, and what Linux runs before the Core.
+for one in ears.py makers.txt start.sh; do
   cmp -s "$crew/$one" "$to/$one" || put "$one" || fail "$one can't be written"
 done
 [ -f "$to/wards.txt" ] || printf 'house_server house.txt\nshield shield.txt\n' > "$to/wards.txt"
 grep -q '^shield' "$to/wards.txt" || printf '\nshield shield.txt\n' >> "$to/wards.txt"
-if [ ! -f "$unit" ]; then
-  say 30 "Telling Linux to start it with the computer"
-  cat > "$unit" <<'UNIT'
+cat > "$unit.part" <<'UNIT'
 [Unit]
 Description=Doctor Moon
 StartLimitIntervalSec=0
 
 [Service]
 WorkingDirectory=%h/doctor-moon
+ExecStartPre=-/bin/sh %h/doctor-moon/start.sh
 ExecStart=%h/doctor-moon/core
+ExecStopPost=-/bin/sh %h/doctor-moon/start.sh over
+NotifyAccess=all
+WatchdogSignal=SIGKILL
 Restart=always
 RestartSec=2
 
 [Install]
 WantedBy=default.target
 UNIT
+if cmp -s "$unit.part" "$unit"; then
+  rm "$unit.part"
+else
+  say 12 "Telling Linux how to start it with the computer"
+  mv "$unit.part" "$unit"
   systemctl --user daemon-reload
 fi
 

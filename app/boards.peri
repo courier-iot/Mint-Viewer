@@ -82,6 +82,8 @@ body Boards {
   span_ = 1
   emits redraw()
   emits placed(name: text, address: text)
+  // All of them for the solar system, a line for each.
+  emits fleet(lines: list of text)
   // What Doctor Moon and the shield know, for the log that we save.
   crew = ""
 
@@ -649,6 +651,22 @@ body Boards {
       set title = boards[chosen].name
     }
     phone.export("log.txt", "{title} log.txt")
+  }
+
+  on tell_fleet() {
+    out = [] of text
+    for one in boards {
+      how = "gone"
+      if one.here {
+        set how = "here"
+      }
+      line = "{one.name}\t{how}\t{one.address}"
+      for i in 0 to min(4, length(one.labels)) - 1 {
+        set line = "{line}\t{one.labels[i]}: {one.values[i]}"
+      }
+      add replace(line, "\n", " ") to out
+    }
+    emit fleet(out)
   }
 
   on begin() {

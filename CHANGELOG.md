@@ -1,5 +1,75 @@
 # Changelog
 
+## v1.4.1
+
+### Added
+
+- Doctor Moon's drones: they float around him, and fly to the programs when he really looks at them, every 30 seconds. Every 10
+  minutes he also checks his sealed copies, and then they stay longer
+- Rescues show what was done: a stream of pieces for a sealed copy, a light from the sun for a new start, a heartbeat for waking the
+  Core, and a comet when Linux had to help
+- "Show its last rescue" plays it again
+
+### Removed
+
+- Doctor Moon no longer flies to whom he rescues
+
+### Changed
+
+- Nothing
+
+## v1.4.0
+
+### Added
+
+- The page System: everything as a solar system in three dimensions, live. The Core is the sun, Doctor Moon watches from the edge and flies
+  to whom he rescues, the shield is around the middle, and programs, boards and devices go around
+- What is new is an asteroid without a task. Click it to give it a task (sun, guardian, planet, satellite, station, asteroid, shield or
+  hidden), another name, or something to go around, and drag it to its place. This only changes the map, and it stays
+- There is room for a second sun
+
+### Removed
+
+- Nothing
+
+### Changed
+
+- Nothing
+
+## v1.3.1
+
+### Added
+
+- Before each start of the Core, Linux checks its file. If it is damaged or gone, one of two spare copies takes its place
+- Linux watches the Core. If it is silent for a minute, as when Doctor Moon and the Core freeze together, Linux starts all of them again
+- The log says when and why Linux had to start the Core again, and it counts on its card, under "Rescued today"
+
+### Removed
+
+- Nothing
+
+### Changed
+
+- Nothing
+
+## v1.3.0
+
+### Added
+
+- If Doctor Moon is away when a program crashes, the Core starts it again without him. He looks at it when he is back
+
+### Removed
+
+- Nothing
+
+### Changed
+
+- The Core runs everything now, side by side: Doctor Moon, the house backup and the shield. If Doctor Moon crashes, freezes or gets an
+  update, the others go on. Before, he had started them, so they went down with him
+- Doctor Moon is only the doctor: sealed copies, repairs, trying new versions, and waking the Core
+- The first update to this version stops all of them for a few seconds. What they know stays
+- An update while they are stopped works. Before, the old versions were put back
+
 ## v1.2.3
 
 ### Added
