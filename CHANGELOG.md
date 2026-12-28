@@ -1,5 +1,21 @@
 # Changelog
 
+## v1.2.2
+
+### Added
+
+- Nothing
+
+### Removed
+
+- Nothing
+
+### Changed
+
+- Updating Doctor Moon and the programs that it looks after works even if all of them are new. Before, the new Doctor Moon could take
+  another new program for a damaged one and put the old one back, with "they didn't take the new versions"
+- If Doctor Moon goes down while it tries a new version, it tries it once more
+
 ## v1.2.1
 
 ### Added

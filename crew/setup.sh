@@ -65,11 +65,30 @@ differ() {
 if [ "$on" = yes ] && [ "$(differ)" != 0 ]; then
   # They run, so they get tried first: Doctor Moon tries the others, and the Core tries Doctor Moon.
   mkdir -p "$to/new"
+  hand() {
+    say $2 "Handing over the new $1"
+    cp "$crew/$1" "$to/new/$1.part" && chmod +x "$to/new/$1.part" && mv "$to/new/$1.part" "$to/new/$1"
+  }
+  # A new Doctor Moon goes first and alone. If it started while the one before still tried another program, it
+  # would take that for damage and put the old one back.
+  if ! cmp -s "$crew/doctor_moon" "$to/doctor_moon"; then
+    hand doctor_moon 15
+    i=0
+    calm=0
+    while [ $calm -lt 35 ]; do
+      if cmp -s "$crew/doctor_moon" "$to/doctor_moon" && [ ! -e "$to/new/doctor_moon" ]; then
+        calm=$((calm + 1))
+      else
+        calm=0
+      fi
+      i=$((i + 1))
+      [ $i -gt 150 ] && fail "the Core didn't take the new Doctor Moon. The log says why"
+      [ $((i % 5)) = 0 ] && say 18 "The new Doctor Moon is being tried for 30 seconds"
+      sleep 1
+    done
+  fi
   for one in $all; do
-    if ! cmp -s "$crew/$one" "$to/$one"; then
-      say 20 "Handing over the new $one"
-      cp "$crew/$one" "$to/new/$one.part" && chmod +x "$to/new/$one.part" && mv "$to/new/$one.part" "$to/new/$one"
-    fi
+    cmp -s "$crew/$one" "$to/$one" || hand "$one" 25
   done
   i=0
   calm=0
@@ -81,7 +100,7 @@ if [ "$on" = yes ] && [ "$(differ)" != 0 ]; then
     fi
     i=$((i + 1))
     [ $i -gt 240 ] && fail "they didn't take the new versions. The log says why"
-    [ $((i % 5)) = 0 ] && say $((25 + i * 60 / 240)) "They are being tried, each for 30 seconds"
+    [ $((i % 5)) = 0 ] && say $((30 + i * 55 / 240)) "They are being tried, each for 30 seconds"
     sleep 1
   done
 fi
