@@ -1,5 +1,21 @@
 # Changelog
 
+## v1.2.1
+
+### Added
+
+- Camera test: a Lamp button. It needs the Camera test of Stellar Forge v0.29.3 on the board
+- Night flash test: when the Camera test says that it is dark, Mint Viewer asks every two hours for two pictures, one without the
+  lamp and one with it. "Night" shows them next to each other, with time and date, and "Flash test" makes two at once
+
+### Removed
+
+- Nothing
+
+### Changed
+
+- Nothing
+
 ## v1.2.0
 
 After the update, click Update on the page of Doctor Moon, so that the new shield goes on duty.

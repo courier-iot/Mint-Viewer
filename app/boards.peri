@@ -38,6 +38,11 @@ shape Board {
   exposure: whole
   glow: truth
   live: truth
+  // Pictures from the dark, always two: one as it is and one with the lamp. When we have them from, in milliseconds,
+  // which of them we look at, or -1, and when we last asked for some.
+  pairs: list of whole
+  pair: whole
+  wanted_at: whole
 }
 
 // How a number of a board went. A value for each minute.
@@ -50,6 +55,8 @@ shape Track {
 // How long to wait for a board that we are joining, in milliseconds, and for one that says nothing. That
 // one may only be busy, and tells the rest afterwards.
 patience = 12000
+// How long between two looks into the dark, in milliseconds.
+pair_every = 7200000
 long_patience = 34000
 // The families that boards can be in: those that show numbers, the example Camera, and all that take updates.
 numbers = "board logs"
@@ -112,6 +119,9 @@ body Boards {
         exposure = 0,
         glow = false,
         live = false,
+        pairs = load_pairs(room),
+        pair = -1,
+        wanted_at = 0,
       } to boards
       send self.join(length(boards) - 1)
     } else if boards[at].family != family {
@@ -246,6 +256,11 @@ body Boards {
         emit redraw()
         return
       }
+      if label == "Lamp" {
+        set boards[at].glow = value == "on"
+      } else if label == "Dark" and value == "yes" {
+        send self.night_test(at)
+      }
       send self.track(at, label, value)
       for i in 0 to length(boards[at].labels) - 1 {
         if boards[at].labels[i] == label {
@@ -256,6 +271,8 @@ body Boards {
       }
       add label to boards[at].labels
       add value to boards[at].values
+    } else if starts(words, "pair ") {
+      send self.keep_pair(at, part(words, 5, length(words)))
     } else if starts(words, "log ") {
       p = split(words, " ")
       if length(p) > 4 {
@@ -269,6 +286,57 @@ body Boards {
       }
     }
     emit redraw()
+  }
+
+  // It's dark there. Every two hours we want to know what the camera makes of that, with its lamp and without.
+  on night_test(at: whole) {
+    count = length(boards[at].pairs)
+    if count > 0 and clock.local() - boards[at].pairs[count - 1] < pair_every {
+      return
+    }
+    // It answers after a while, or not at all if it just started again.
+    if clock.now() - boards[at].wanted_at > 120000 {
+      set boards[at].wanted_at = clock.now()
+      near.tell(boards[at].name, "pair")
+    }
+  }
+
+  // The last picture that came is one of the two: first "night", then "flash".
+  on keep_pair(at: whole, which: text) {
+    board = boards[at]
+    if which == "night" {
+      near.keep(board.name, "dark.jpg")
+      return
+    }
+    folder = pairs_of(board.name)
+    if which != "flash" or not files.exists("dark.jpg") {
+      return
+    }
+    if not files.exists("night") {
+      files.make_folder("night") else { }
+    }
+    if not files.exists(folder) {
+      files.make_folder(folder) else { }
+    }
+    now = clock.local()
+    if not near.keep(board.name, "{folder}/{now} flash.jpg") {
+      return
+    }
+    worked = true
+    files.move("dark.jpg", "{folder}/{now} night.jpg") else problem {
+      set worked = false
+      set warning = "The night pictures can't be kept: {problem}"
+    }
+    if worked {
+      add now to boards[at].pairs
+      if length(boards[at].pairs) > 200 {
+        old = boards[at].pairs[0]
+        files.remove("{folder}/{old} night.jpg") else { }
+        files.remove("{folder}/{old} flash.jpg") else { }
+        remove boards[at].pairs[0]
+        set boards[at].pair = max(-1, boards[at].pair - 1)
+      }
+    }
   }
 
   // A picture from a camera test. It counts how fast these answers come, so answer first. Unpacking a
@@ -437,6 +505,24 @@ body Boards {
       }
     } else if what == "flip" {
       set say = "flip"
+    } else if what == "pair" {
+      set boards[at].wanted_at = clock.now()
+      set say = "pair"
+    } else if what == "pairs" {
+      if boards[at].pair < 0 {
+        set boards[at].pair = length(boards[at].pairs) - 1
+      } else {
+        set boards[at].pair = -1
+      }
+    } else if what == "earlier" {
+      set boards[at].pair = max(0, boards[at].pair - 1)
+    } else if what == "later" {
+      set boards[at].pair = min(length(boards[at].pairs) - 1, boards[at].pair + 1)
+    } else if what == "save pair" and boards[at].pair >= 0 {
+      stamp = boards[at].pairs[boards[at].pair]
+      for one in ["night", "flash"] {
+        phone.export("{pairs_of(who)}/{stamp} {one}.jpg", "{who} {file_day(stamp)} {replace(time_of(stamp), ":", "-")} {one}.jpg")
+      }
     } else if what == "photo" {
       if near.keep(who, "photo.jpg") {
         phone.export("photo.jpg", "{who} {replace(time_of(clock.local()), ":", "-")}.jpg")
@@ -773,7 +859,24 @@ body Boards {
         }
         size = min(room * 0.55 / across, h * share / down)
         right = left + across * size + 12.0
-        if there {
+        half = min((w - 188.0 - left) / 2.0 - 4.0, h * 0.5)
+        if board.pair >= 0 {
+          set right = left + half * 2.0 + 20.0
+        }
+        if board.pair >= 0 and board.pair < length(board.pairs) {
+          // Two in the place of one, a little smaller.
+          stamp = board.pairs[board.pair]
+          for i in 0 to 1 {
+            kind = ["night", "flash"][i]
+            one = canvas.open("{pairs_of(board.name)}/{stamp} {kind}.jpg")
+            x = left + to_real(i) * (half + 8.0)
+            if canvas.picture_width(one) > 0 {
+              canvas.picture(one, x, y + 4.0, half, half * to_real(canvas.picture_height(one)) / to_real(canvas.picture_width(one)))
+            }
+            canvas.write(["Night mode only", "With the flash"][i], x, y + 10.0 + half * 0.75, 12.0, look.dim)
+          }
+          canvas.write("{file_day(stamp)} {time_of(stamp)}, {board.pair + 1} of {length(board.pairs)}", left, y + 28.0 + half * 0.75, 12.0, look.faint)
+        } else if there {
           canvas.picture(picture, left, y + 4.0, across * size, down * size)
           canvas.write("{round(across)} x {round(down)}", right, y + 4.0, 13.0, look.dim)
         } else {
@@ -783,7 +886,11 @@ body Boards {
         for one in eye_buttons(look, board, right, y + 28.0, w - 20.0) {
           add one to spots
         }
-        set y = y + max(down * size, 190.0) + 12.0
+        if board.pair >= 0 {
+          set y = y + max(half * 0.75 + 46.0, 190.0)
+        } else {
+          set y = y + max(down * size, 226.0) + 12.0
+        }
       }
     } else {
       // Next to each other: a row for each number, first those that several boards have, and a column for
@@ -963,6 +1070,27 @@ fn file_of(name: text) -> text {
   return "log {replace(replace(name, "/", "-"), ".", "-")}.txt"
 }
 
+// And a folder for the pictures from the dark.
+fn pairs_of(name: text) -> text {
+  return "night/{replace(replace(name, "/", "-"), ".", "-")}"
+}
+
+fn load_pairs(name: text) -> list of whole {
+  out = [] of whole
+  for one in (files.list(pairs_of(name)) else [] of text) {
+    stamp = split(one, " ")[0]
+    if ends(one, " flash.jpg") and is_whole(stamp) {
+      add to_whole(stamp) to out
+    }
+  }
+  return sort(out)
+}
+
+fn file_day(at: whole) -> text {
+  d = date_of(at)
+  return "{d.year}-{part("{100 + d.month}", 1, 2)}-{part("{100 + d.day}", 1, 2)}"
+}
+
 fn load(name: text) -> list of Line {
   out = [] of Line
   all = split(files.read(file_of(name)) else "", "\n")
@@ -1041,6 +1169,15 @@ fn eye_buttons(look: Look, board: Board, left: real, top_: real, right: real) ->
     paragraph("With the newest Camera test or Camera from Stellar Forge on the board, you can control it here", left, top_, right - left, 12.0, look.faint)
     return out
   }
+  if board.pair >= 0 {
+    // Two pictures from the dark are shown instead.
+    names_ = ["earlier", "later", "save pair", "pairs"]
+    labels_ = ["Earlier", "Later", "Save both", "Live picture"]
+    for i in 0 to 3 {
+      add button(look, "eye {names_[i]}", labels_[i], "plain", left, top_ + to_real(i) * 36.0, min(148.0, right - left), 30.0) to out
+    }
+    return out
+  }
   names = ["size", "auto", "night", "darker", "brighter", "photo"]
   labels = ["{board.size} wide", "Auto light", "Night", "Darker", "Brighter", "Save picture"]
   if board.eye == "test" {
@@ -1049,6 +1186,14 @@ fn eye_buttons(look: Look, board: Board, left: real, top_: real, right: real) ->
       add "Go on testing" to labels
     } else {
       add "Only show" to labels
+    }
+    add "glow" to names
+    add "Lamp" to labels
+    add "pair" to names
+    add "Flash test" to labels
+    if length(board.pairs) > 0 {
+      add "pairs" to names
+      add "Night: {length(board.pairs)}" to labels
     }
   } else {
     add "glow" to names
