@@ -28,15 +28,35 @@ shape Board {
   labels: list of text
   values: list of text
   lines: list of Line
+  tracks: list of Track
+  // Whether we can tell its camera what to do: "" no, "test" for a Camera test, or "camera" for a Camera. And
+  // what we told it last.
+  eye: text
+  size: whole
+  auto: truth
+  night: truth
+  exposure: whole
+  glow: truth
+  live: truth
+}
+
+// How a number of a board went. A value for each minute.
+shape Track {
+  label: text
+  at: list of whole
+  value: list of real
 }
 
 // How long to wait for a board that we are joining, in milliseconds, and for one that says nothing. That
 // one may only be busy, and tells the rest afterwards.
 patience = 12000
 long_patience = 34000
-// The two families that boards can be in.
+// The families that boards can be in: those that show numbers, the example Camera, and all that take updates.
 numbers = "board logs"
+cameras = "my camera"
 all_boards = "Perigree boards"
+// How long numbers are kept, in milliseconds.
+keep_for = 86400000
 
 body Boards {
   code = "STAR-2077"
@@ -50,7 +70,13 @@ body Boards {
   moved = 0.0
   sure = false
   spots = [] of Spot
+  // The number that we see a chart of, or "", and how many hours of it.
+  chart = ""
+  span_ = 1
   emits redraw()
+  emits placed(name: text, address: text)
+  // What Doctor Moon and the shield know, for the log that we save.
+  crew = ""
 
   on found(room: text, address: text) {
     // A board with a new name is still where it was. Whoever knocks for the old name would only throw
@@ -78,10 +104,18 @@ body Boards {
         labels = [] of text,
         values = [] of text,
         lines = load(room),
+        tracks = load_tracks(room),
+        eye = "",
+        size = 640,
+        auto = true,
+        night = false,
+        exposure = 0,
+        glow = false,
+        live = false,
       } to boards
       send self.join(length(boards) - 1)
     } else if boards[at].family != family {
-      if family == numbers {
+      if family != all_boards {
         // It has both, and there we get more.
         set boards[at].family = family
         set boards[at].address = address
@@ -128,7 +162,11 @@ body Boards {
     set boards[i].asked_at = clock.now()
     // Each family has a key of its own.
     near.family(boards[i].family)
-    near.visit(boards[i].address, "Mint Viewer", code)
+    if boards[i].family == cameras {
+      near.visit(boards[i].address, "Mint Viewer", "MOON-4185")
+    } else {
+      near.visit(boards[i].address, "Mint Viewer", code)
+    }
     near.family(family)
   }
 
@@ -137,8 +175,12 @@ body Boards {
     if at >= 0 {
       set boards[at].here = true
       set boards[at].heard_at = clock.now()
+      set boards[at].live = false
+      emit placed(who, boards[at].address)
       if boards[at].family == all_boards {
         near.tell(who, "watch")
+      } else if boards[at].family == cameras {
+        send self.look_at(at)
       } else {
         // A camera test wants to know who can count its pictures.
         near.tell(who, "eyes")
@@ -157,13 +199,23 @@ body Boards {
   }
 
   on failed(why: text) {
+    last = -1
     for i in 0 to length(boards) - 1 {
       if not boards[i].here {
         set boards[i].news = "Busy or restarting. Trying again"
         if has(why, "code") {
           set boards[i].news = why
+          if last < 0 {
+            set last = i
+          } else if boards[i].asked_at > boards[last].asked_at {
+            set last = i
+          }
         }
       }
+    }
+    if last >= 0 {
+      // It has another code than ours, so leave it alone for ten minutes.
+      set boards[last].asked_at = clock.now() + 600000
     }
     emit redraw()
   }
@@ -175,11 +227,26 @@ body Boards {
     }
     set boards[at].heard_at = clock.now()
     set boards[at].mute = starts(words, "board ")
+    if boards[at].family == cameras {
+      send self.camera_says(at, words)
+      return
+    }
     if starts(words, "fact ") and has(words, "=") {
       pair = part(words, 5, length(words))
       sign = position(pair, "=")
       label = part(pair, 0, sign)
       value = part(pair, sign + 1, length(pair))
+      if label == "Controls" {
+        // A Camera test that listens to us.
+        if value == "test" and not boards[at].live {
+          send self.remind(at)
+        }
+        set boards[at].eye = "test"
+        set boards[at].live = value == "live"
+        emit redraw()
+        return
+      }
+      send self.track(at, label, value)
       for i in 0 to length(boards[at].labels) - 1 {
         if boards[at].labels[i] == label {
           set boards[at].values[i] = value
@@ -212,7 +279,13 @@ body Boards {
       return
     }
     near.keep(who, "eye.jpg")
-    near.tell(who, "got {files.size("eye.jpg")} {boards[at].wide}")
+    if boards[at].family == cameras {
+      if chosen == at or length(boards) == 1 {
+        near.tell(who, "look")
+      }
+    } else {
+      near.tell(who, "got {files.size("eye.jpg")} {boards[at].wide}")
+    }
     set boards[at].heard_at = clock.now()
     if clock.now() - boards[at].looked > 500 {
       set boards[at].wide = canvas.picture_width(near.picture(who))
@@ -221,6 +294,158 @@ body Boards {
         emit redraw()
       }
     }
+  }
+
+  // What the example Camera says.
+  on camera_says(at: whole, words: text) {
+    p = split(words, " ")
+    if p[0] == "made" and length(p) == 2 {
+      if (to_whole(p[1]) else 0) >= 5 {
+        set boards[at].eye = "camera"
+        send self.remind(at)
+      }
+    } else if p[0] == "state" and length(p) == 3 {
+      send self.fact(at, "Wi-Fi strength", p[1])
+      send self.fact(at, "On for", long(to_whole(p[2]) else 0))
+    } else if p[0] == "kept" and length(p) == 2 {
+      send self.note(at, "Photo {p[1]} is on its card")
+    } else if p[0] == "trouble" {
+      send self.note(at, "Problem: {after_col(words, 8)}")
+    }
+    emit redraw()
+  }
+
+  on note(at: whole, words: text) {
+    send self.keep(at, Line { run = 0, number = clock.now(), at = clock.local(), words = words })
+  }
+
+  on fact(at: whole, label: text, value: text) {
+    if at >= length(boards) {
+      return
+    }
+    send self.track(at, label, value)
+    for i in 0 to length(boards[at].labels) - 1 {
+      if boards[at].labels[i] == label {
+        set boards[at].values[i] = value
+        return
+      }
+    }
+    add label to boards[at].labels
+    add value to boards[at].values
+  }
+
+  // Keep a number for the charts, one for each minute.
+  on track(at: whole, label: text, value: text) {
+    if at >= length(boards) or not has_number(value) {
+      return
+    }
+    now = clock.now()
+    n = number_in(value)
+    which = track_of(boards[at], label)
+    if which < 0 {
+      set which = length(boards[at].tracks)
+      add Track { label = label, at = [] of whole, value = [] of real } to boards[at].tracks
+    }
+    count = length(boards[at].tracks[which].at)
+    if count > 0 {
+      if now - boards[at].tracks[which].at[count - 1] < 55000 {
+        return
+      }
+    }
+    add now to boards[at].tracks[which].at
+    add n to boards[at].tracks[which].value
+    if count > 1500 {
+      remove boards[at].tracks[which].at[0]
+      remove boards[at].tracks[which].value[0]
+    }
+    files.append(numbers_of(boards[at].name), "{now} {n} {label}\n") else { }
+  }
+
+  // Ask a Camera for pictures, but only while someone looks, because it gets hot. Two on their way, so that it
+  // never waits for us.
+  on look_at(at: whole) {
+    if at < length(boards) {
+      if boards[at].family == cameras and boards[at].here and (chosen == at or length(boards) == 1) {
+        near.tell(boards[at].name, "look")
+        near.tell(boards[at].name, "look")
+      }
+    }
+  }
+
+  // A board that started again has forgotten what we told it about the light.
+  on remind(at: whole) {
+    if at < length(boards) {
+      if boards[at].night {
+        near.tell(boards[at].name, "tune night 1")
+      }
+      if boards[at].exposure != 0 {
+        near.tell(boards[at].name, "tune exposure {boards[at].exposure}")
+      }
+    }
+  }
+
+  // The buttons beside its picture.
+  on control(at: whole, what: text) {
+    if at < 0 or at >= length(boards) {
+      return
+    }
+    who = boards[at].name
+    say = ""
+    if what == "live" {
+      set say = "live {boards[at].size}"
+      if boards[at].live {
+        set say = "test"
+      }
+      set boards[at].live = not boards[at].live
+    } else if what == "size" {
+      sizes = [320, 640, 800, 1024, 1280, 1600]
+      next = 320
+      for i in 0 to length(sizes) - 2 {
+        if sizes[i] == boards[at].size {
+          set next = sizes[i + 1]
+        }
+      }
+      set boards[at].size = next
+      if boards[at].family == cameras {
+        set say = "wide {next}"
+      } else {
+        set say = "live {next}"
+        set boards[at].live = true
+      }
+    } else if what == "auto" {
+      set boards[at].auto = not boards[at].auto
+      set boards[at].night = false
+      set boards[at].exposure = 0
+      set say = "tune auto {one_if(boards[at].auto)}"
+    } else if what == "night" {
+      set boards[at].night = not boards[at].night
+      set boards[at].auto = false
+      set say = "tune night {one_if(boards[at].night)}"
+    } else if what == "darker" or what == "brighter" {
+      step = 1
+      if what == "darker" {
+        set step = -1
+      }
+      set boards[at].exposure = max(-2, min(2, boards[at].exposure + step))
+      set boards[at].auto = false
+      set say = "tune exposure {boards[at].exposure}"
+    } else if what == "glow" {
+      set boards[at].glow = not boards[at].glow
+      set say = "glow 0"
+      if boards[at].glow {
+        set say = "glow 0.2"
+      }
+    } else if what == "flip" {
+      set say = "flip"
+    } else if what == "photo" {
+      if near.keep(who, "photo.jpg") {
+        phone.export("photo.jpg", "{who} {replace(time_of(clock.local()), ":", "-")}.jpg")
+      }
+    }
+    if say != "" {
+      near.tell(who, say)
+    }
+    emit redraw()
   }
 
   // A board tells its last lines each time that we join, so leave out those that we have.
@@ -233,6 +458,10 @@ body Boards {
       if boards[which].lines[i].run == line.run and boards[which].lines[i].number == line.number {
         return
       }
+      // A board may tell the same in both families that it is in.
+      if boards[which].lines[i].words == line.words and abs(boards[which].lines[i].at - line.at) < 2000 {
+        return
+      }
     }
     add line to boards[which].lines
     files.append(file_of(boards[which].name), "{line.run} {line.number} {line.at} {line.words}\n") else problem {
@@ -243,6 +472,8 @@ body Boards {
   on rang(what: text) {
     if what == "look" {
       if family == numbers {
+        set family = cameras
+      } else if family == cameras {
         set family = all_boards
       } else {
         set family = numbers
@@ -294,13 +525,33 @@ body Boards {
     emit redraw()
   }
 
-  // The lines of the one we look at, or of all, one board after the other.
+  on looked(heard: text) {
+    set crew = heard
+  }
+
+  // The lines of the one we look at, or of all, one board after the other. With all of them come how their
+  // numbers went, the devices in the network, and what Doctor Moon did.
   on export() {
     out = [] of text
     for i in 0 to length(boards) - 1 {
       if chosen < 0 or chosen == i {
         add as_text(boards[i]) to out
       }
+    }
+    if chosen < 0 {
+      add "Numbers of the last 24 hours, from the smallest to the largest" to out
+      for board in boards {
+        rows = [board.name]
+        for t in board.tracks {
+          reach = reach_of(t, clock.now() - keep_for)
+          if length(reach) == 2 {
+            add "  {t.label}: {plain(reach[0])} to {plain(reach[1])}, now {plain(t.value[length(t.value) - 1])}" to rows
+          }
+        }
+        add join(rows, "\n") to out
+      }
+      add crew_text(crew) to out
+      add "Mint Viewer v{trim(files.packed("version.txt") else "?")}" to out
     }
     files.save("log.txt", join(out, "\n\n")) else problem {
       set warning = problem
@@ -345,6 +596,24 @@ body Boards {
       } else if starts(what, "board ") {
         set chosen = to_whole(after_col(what, 6)) else -1
         set moved = 0.0
+        set chart = ""
+        if chosen >= 0 {
+          send self.look_at(chosen)
+        }
+      } else if starts(what, "chart ") {
+        if chart == after_col(what, 6) {
+          set chart = ""
+        } else {
+          set chart = after_col(what, 6)
+        }
+      } else if starts(what, "hours ") {
+        set span_ = to_whole(after_col(what, 6)) else 1
+      } else if starts(what, "eye ") {
+        at = chosen
+        if at < 0 {
+          set at = 0
+        }
+        send self.control(at, after_col(what, 4))
       } else if what == "save" {
         send self.export()
       }
@@ -464,22 +733,57 @@ body Boards {
       set each = (room + 8.0) / to_real(in_row)
       for i in 0 to length(board.labels) - 1 {
         x = left + to_real(i mod in_row) * each
-        row = y + to_real(i / in_row) * 62.0
-        plate(x, row, each - 8.0, 54.0, 9.0, look.plate)
+        row = y + to_real(i / in_row) * 68.0
+        plate(x, row, each - 8.0, 60.0, 9.0, look.plate)
         heavy(shorten(board.values[i], 20.0, each - 28.0), x + 12.0, row + 7.0, 20.0, look.pale)
         canvas.write(shorten(board.labels[i], 11.0, each - 24.0), x + 12.0, row + 34.0, 11.0, look.dim)
+        which = track_of(board, board.labels[i])
+        if which >= 0 {
+          if length(board.tracks[which].at) > 2 {
+            color = look.faint
+            if chart == board.labels[i] {
+              set color = look.main
+            }
+            curve(board.tracks[which], x + 12.0, row + 50.0, each - 34.0, 6.0, clock.now() - 3600000, clock.now(), color, 1.5)
+          }
+          add Spot {
+            name = "chart {board.labels[i]}",
+            x = x,
+            y = row,
+            wide = each - 8.0,
+            high = 54.0,
+          } to spots
+        }
       }
-      set y = y + to_real((length(board.labels) + in_row - 1) / in_row) * 62.0
-      if board.wide > 0 {
+      set y = y + to_real((length(board.labels) + in_row - 1) / in_row) * 68.0
+      if board.wide > 0 or board.eye != "" {
         picture = near.picture(board.name)
         across = to_real(canvas.picture_width(picture))
         down = to_real(canvas.picture_height(picture))
-        if across > 0.0 {
-          size = min(room / across, h * 0.32 / down)
-          canvas.picture(picture, left, y + 4.0, across * size, down * size)
-          canvas.write("{round(across)} x {round(down)}", left + across * size + 12.0, y + 4.0, 13.0, look.dim)
-          set y = y + down * size + 12.0
+        // With a chart below it, it has less room.
+        share = 0.32
+        if chart != "" {
+          set share = 0.23
         }
+        // While it starts again there is none, but its buttons stay where they are.
+        there = across > 0.0
+        if not there {
+          set across = 640.0
+          set down = 480.0
+        }
+        size = min(room * 0.55 / across, h * share / down)
+        right = left + across * size + 12.0
+        if there {
+          canvas.picture(picture, left, y + 4.0, across * size, down * size)
+          canvas.write("{round(across)} x {round(down)}", right, y + 4.0, 13.0, look.dim)
+        } else {
+          canvas.box(left, y + 4.0, across * size, down * size, look.plate)
+          canvas.write("No picture yet", left + 14.0, y + 16.0, 13.0, look.dim)
+        }
+        for one in eye_buttons(look, board, right, y + 28.0, w - 20.0) {
+          add one to spots
+        }
+        set y = y + max(down * size, 190.0) + 12.0
       }
     } else {
       // Next to each other: a row for each number, first those that several boards have, and a column for
@@ -514,10 +818,29 @@ body Boards {
           }
         }
         for i in 0 to length(labels) - 1 {
-          canvas.write(shorten(labels[i], 12.0, names - 8.0), left, y + 27.0 + to_real(i) * 23.0, 12.0, look.dim)
+          color = look.dim
+          if chart == labels[i] {
+            set color = look.main
+          }
+          canvas.write(shorten(labels[i], 12.0, names - 8.0), left, y + 27.0 + to_real(i) * 23.0, 12.0, color)
+          add Spot {
+            name = "chart {labels[i]}",
+            x = left,
+            y = y + 22.0 + to_real(i) * 23.0,
+            wide = room,
+            high = 23.0,
+          } to spots
         }
         set y = y + 32.0 + to_real(length(labels)) * 23.0
       }
+    }
+
+    // The chart, with a line for each board.
+    if chart != "" {
+      for one in draw_chart(look, boards, seen, inks, chart, span_, left, y + 6.0, room, 168.0) {
+        add one to spots
+      }
+      set y = y + 180.0
     }
 
     // What they said, the newest at the bottom.
@@ -635,15 +958,6 @@ fn value_of(board: Board, label: text) -> text {
   return "-"
 }
 
-fn holds(words: list of text, word: text) -> truth {
-  for one in words {
-    if one == word {
-      return true
-    }
-  }
-  return false
-}
-
 // Every board has a file of its own here.
 fn file_of(name: text) -> text {
   return "log {replace(replace(name, "/", "-"), ".", "-")}.txt"
@@ -675,13 +989,6 @@ fn as_text(board: Board) -> text {
   return join(rows, "\n")
 }
 
-fn two(n: whole) -> text {
-  if n < 10 {
-    return "0{n}"
-  }
-  return "{n}"
-}
-
 fn time_of(at: whole) -> text {
   d = date_of(at)
   return "{two(d.hour)}:{two(d.minute)}:{two(d.second)}"
@@ -694,4 +1001,284 @@ fn position(words: text, sign: text) -> whole {
     }
   }
   return -1
+}
+
+// What probe.sh said, for people.
+fn crew_text(heard: text) -> text {
+  programs = ["Programs of Doctor Moon"]
+  devices = ["Devices in the network"]
+  moon = ["Doctor Moon"]
+  for line in split(heard, "\n") {
+    p = split(line, " ")
+    if p[0] == "ward" or p[0] == "missing" {
+      add "  {line}" to programs
+    } else if p[0] == "dev" {
+      d = split(after_col(line, 4), " | ")
+      if length(d) >= 11 {
+        // Without their numbers' second half, which nobody needs to know which device it is.
+        add "  {d[1]}  {part(d[0], 0, 8)}  {d[8]}  {d[9]}  {d[2]}  {d[3]}  {d[4]}  ({d[10]})" to devices
+      }
+    } else if p[0] == "log" {
+      add after_col(line, 4) to moon
+    }
+  }
+  return "{join(programs, "\n")}\n\n{join(devices, "\n")}\n\n{join(moon, "\n")}"
+}
+
+// ---- the camera ----
+
+fn one_if(yes: truth) -> whole {
+  if yes {
+    return 1
+  }
+  return 0
+}
+
+// What can be done with this camera, beside its picture.
+fn eye_buttons(look: Look, board: Board, left: real, top_: real, right: real) -> list of Spot {
+  out = [] of Spot
+  if board.eye == "" {
+    paragraph("With the newest Camera test or Camera from Stellar Forge on the board, you can control it here", left, top_, right - left, 12.0, look.faint)
+    return out
+  }
+  names = ["size", "auto", "night", "darker", "brighter", "photo"]
+  labels = ["{board.size} wide", "Auto light", "Night", "Darker", "Brighter", "Save picture"]
+  if board.eye == "test" {
+    add "live" to names
+    if board.live {
+      add "Go on testing" to labels
+    } else {
+      add "Only show" to labels
+    }
+  } else {
+    add "glow" to names
+    add "Lamp" to labels
+    add "flip" to names
+    add "Turn it" to labels
+  }
+  wide = min(148.0, (right - left - 8.0) / 2.0)
+  for i in 0 to length(names) - 1 {
+    on_ = names[i] == "auto" and board.auto or names[i] == "night" and board.night or names[i] == "glow" and board.glow or names[i] == "live" and board.live
+    how = "plain"
+    if on_ {
+      set how = "strong"
+    }
+    add button(look, "eye {names[i]}", labels[i], how, left + to_real(i mod 2) * (wide + 8.0), top_ + to_real(i / 2) * 36.0, wide, 30.0) to out
+  }
+  say = "Exposure {board.exposure}"
+  if board.auto {
+    set say = "It sees to the light by itself"
+  }
+  canvas.write(shorten(say, 11.0, right - left), left, top_ + to_real((length(names) + 1) / 2) * 36.0 + 2.0, 11.0, look.faint)
+  return out
+}
+
+// ---- numbers and charts ----
+
+fn has_number(value: text) -> truth {
+  first = part(value, 0, 1)
+  if first == "-" {
+    set first = part(value, 1, 2)
+  }
+  return first != "" and has("0123456789", first)
+}
+
+// The number that a value begins with: 27.4 of "27.4/s".
+fn number_in(value: text) -> real {
+  n = 0
+  all = letters(value)
+  while n < length(all) {
+    if not has("0123456789.", all[n]) and (n > 0 or all[n] != "-") {
+      stop
+    }
+    set n = n + 1
+  }
+  return to_real(part(value, 0, n)) else 0.0
+}
+
+fn track_of(board: Board, label: text) -> whole {
+  for i in 0 to length(board.tracks) - 1 {
+    if board.tracks[i].label == label {
+      return i
+    }
+  }
+  return -1
+}
+
+fn numbers_of(name: text) -> text {
+  return "numbers {replace(replace(name, "/", "-"), ".", "-")}.txt"
+}
+
+fn load_tracks(name: text) -> list of Track {
+  out = [] of Track
+  all = split(files.read(numbers_of(name)) else "", "\n")
+  kept = [] of text
+  for line in all {
+    p = split(line, " ")
+    if length(p) > 2 {
+      at = to_whole(p[0]) else 0
+      if clock.now() - at < keep_for {
+        add line to kept
+        label = after_col(line, length(p[0]) + length(p[1]) + 2)
+        which = -1
+        for i in 0 to length(out) - 1 {
+          if out[i].label == label {
+            set which = i
+          }
+        }
+        if which < 0 {
+          set which = length(out)
+          add Track { label = label, at = [] of whole, value = [] of real } to out
+        }
+        add at to out[which].at
+        add to_real(p[1]) else 0.0 to out[which].value
+      }
+    }
+  }
+  if length(all) - length(kept) > 200 {
+    // The old ones go.
+    files.save(numbers_of(name), "{join(kept, "\n")}\n") else { }
+  }
+  return out
+}
+
+// The line of one track. It breaks where nothing was heard for some minutes.
+fn curve_in(t: Track, x: real, y: real, wide: real, high: real, from: whole, until: whole, low: real, top_: real, color: whole, thick: real) {
+  span = max(0.000001, top_ - low)
+  canvas.new_path()
+  before = 0
+  n = 0
+  for i in 0 to length(t.at) - 1 {
+    if t.at[i] >= from {
+      px = x + wide * to_real(t.at[i] - from) / to_real(max(1, until - from))
+      py = y + high - high * (t.value[i] - low) / span
+      if n == 0 or t.at[i] - before > 300000 {
+        canvas.move_to(px, py)
+      } else {
+        canvas.line_to(px, py)
+      }
+      set n = n + 1
+      set before = t.at[i]
+    }
+  }
+  if n > 1 {
+    canvas.stroke(thick, color)
+  }
+}
+
+// The smallest and the largest value since then.
+fn reach_of(t: Track, from: whole) -> list of real {
+  low = 0.0
+  top_ = 0.0
+  n = 0
+  for i in 0 to length(t.at) - 1 {
+    if t.at[i] >= from {
+      if n == 0 or t.value[i] < low {
+        set low = t.value[i]
+      }
+      if n == 0 or t.value[i] > top_ {
+        set top_ = t.value[i]
+      }
+      set n = n + 1
+    }
+  }
+  if n == 0 {
+    return [] of real
+  }
+  return [low, top_]
+}
+
+fn curve(t: Track, x: real, y: real, wide: real, high: real, from: whole, until: whole, color: whole, thick: real) {
+  reach = reach_of(t, from)
+  if length(reach) == 2 {
+    curve_in(t, x, y, wide, high, from, until, reach[0], reach[1], color, thick)
+  }
+}
+
+fn draw_chart(look: Look, boards: list of Board, seen: list of whole, inks: list of whole, label: text, span_: whole, x: real, y: real, wide: real, high: real) -> list of Spot {
+  out = [] of Spot
+  now = clock.now()
+  from = now - span_ * 3600000
+  canvas.box(x, y, wide, high, look.plate)
+  canvas.box(x, y, 2.0, high, look.main)
+  canvas.bold(true)
+  canvas.write(shorten(label, 13.0, wide - 260.0), x + 14.0, y + 8.0, 13.0, look.pale)
+  canvas.bold(false)
+  at = x + wide - 214.0
+  for one in [1, 6, 24] {
+    how = "plain"
+    if one == span_ {
+      set how = "strong"
+    }
+    add button(look, "hours {one}", "{one} h", how, at, y + 5.0, 50.0, 24.0) to out
+    set at = at + 54.0
+  }
+  add button(look, "chart {label}", "×", "plain", at, y + 5.0, 40.0, 24.0) to out
+  low = 0.0
+  top_ = 0.0
+  n = 0
+  for i in seen {
+    which = track_of(boards[i], label)
+    if which >= 0 {
+      reach = reach_of(boards[i].tracks[which], from)
+      if length(reach) == 2 {
+        if n == 0 or reach[0] < low {
+          set low = reach[0]
+        }
+        if n == 0 or reach[1] > top_ {
+          set top_ = reach[1]
+        }
+        set n = n + 1
+      }
+    }
+  }
+  points = 0
+  for i in seen {
+    which = track_of(boards[i], label)
+    if which >= 0 {
+      set points = max(points, length(boards[i].tracks[which].at))
+    }
+  }
+  if n == 0 or points < 2 {
+    canvas.write("Too little yet. It gets a new value each minute", x + 14.0, y + 44.0, 12.0, look.dim)
+    return out
+  }
+  if top_ - low < 0.001 {
+    set low = low - 1.0
+    set top_ = top_ + 1.0
+  }
+  left = x + 64.0
+  room = wide - 84.0
+  up = y + 44.0
+  tall = high - 72.0
+  for k in 0 to 2 {
+    share = to_real(k) / 2.0
+    row = up + tall * share
+    canvas.box(left, row, room, 1.0, look.lifted)
+    canvas.write(plain(top_ - (top_ - low) * share), x + 14.0, row - 7.0, 11.0, look.faint)
+  }
+  for k in 0 to 4 {
+    then = from + (now - from) * k / 4
+    words = part(time_of(then + clock.local() - now), 0, 5)
+    canvas.write(words, left + room * to_real(k) / 4.0 - canvas.text_width(words, 11.0) * to_real(k) / 4.0, up + tall + 8.0, 11.0, look.faint)
+  }
+  for i in seen {
+    which = track_of(boards[i], label)
+    if which >= 0 {
+      curve_in(boards[i].tracks[which], left, up, room, tall, from, now, low, top_, inks[i mod length(inks)], 2.0)
+    }
+  }
+  return out
+}
+
+// With one digit after the point, if it isn't whole.
+fn plain(n: real) -> text {
+  tenths = round(n * 10.0)
+  if tenths mod 10 == 0 {
+    return "{tenths / 10}"
+  }
+  if tenths < 0 {
+    return "-{(0 - tenths) / 10}.{(0 - tenths) mod 10}"
+  }
+  return "{tenths / 10}.{tenths mod 10}"
 }

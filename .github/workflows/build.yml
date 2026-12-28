@@ -17,7 +17,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       # Always this Perigree, so that a newer one can't change anything here by surprise.
-      PERIGREE: v0.60.0
+      PERIGREE: v0.60.2
     steps:
       - uses: actions/checkout@v5
       - name: Get Perigree
@@ -35,11 +35,15 @@ jobs:
           bin/perigree check app/main.peri
           for one in core doctor_moon house_server shield; do bin/perigree check "crew/$one.peri"; done
           for one in crew/*.sh linux/mint-viewer; do sh -n "$one"; done
+          python3 -m py_compile crew/ears.py && rm -rf crew/__pycache__
       - name: Make the package
         run: bash linux/pack.sh bin/perigree out
       - name: Try to install it
         run: |
-          sudo apt-get install -y ./out/*.deb
+          # The runner's list of packages may be older than what the servers have, so get a new one, and
+          # only what is really needed.
+          sudo apt-get update || true
+          sudo apt-get install -y --no-install-recommends ./out/*.deb
           test -x /opt/mint-viewer/viewer
           HOME=$RUNNER_TEMP sh /opt/mint-viewer/crew/probe.sh | grep -q "state none"
       - uses: actions/upload-artifact@v6

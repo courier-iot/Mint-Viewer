@@ -1,15 +1,27 @@
-# Mint Viewer (v1.1.1)
+# Mint Viewer (v1.2.0)
 
 Your ESP32 boards, Doctor Moon and the shield of your home, in one window on Linux Mint. Made in
 [Perigree](https://github.com/courier-iot/Perigree).
 
 - **Boards**: finds every board on your Wi-Fi that runs a stress test, the camera test or another program that can be
   watched. It shows their numbers and what they say, and writes it all down, a file for each board. Boards that are
-  gone for a minute can be taken off the list
+  gone for a minute can be taken off the list. Click a number for its chart over an hour, 6 hours or a day. With a
+  camera board you also get its picture, and buttons for its light, size and more
 - **Doctor Moon**: looks after the programs of your home and rescues one that crashes, hangs or gets damaged. You see
   what it does while it does it
 - **Shield**: learns for 24 hours what is normal in your network. Then it warns about new devices, a router that isn't
-  yours and programs that suddenly let others connect. It only warns, it never blocks anything
+  yours and programs that suddenly let others connect. It only warns, it never blocks anything. It also finds out what
+  your devices are, and shows who was there when over the last week
+
+## How the shield knows what a device is
+
+1. It listens. Many devices call out their name and what they can do by themselves
+2. Who stays quiet gets asked: for its name, and for the page about itself that TVs, speakers and printers have. The
+   router is asked for the names that it knows
+3. The first half of a device's number says who made it. That list is in the package
+
+From this it makes a guess, and says why. Devices can say about themselves what they like, so a guess is no proof. A
+name of yours always counts more. All of this stays in your home network.
 
 ## Install
 
@@ -35,7 +47,7 @@ the internet.
 | What | Where |
 | --- | --- |
 | Logs of the boards | `~/.local/share/mint-viewer/log <board>.txt` |
-| Programs, logs and what the shield knows | `~/doctor-moon` |
+| Programs, logs, devices and what the shield knows | `~/doctor-moon` |
 | The app itself | `/opt/mint-viewer` |
 
 Removing the app doesn't touch the first two, and Doctor Moon stays on duty. To end that, click **Stop** on its page
@@ -48,4 +60,5 @@ version in `version.txt`. For update checks in your own copy, change `place_` in
 
 On your computer: `bash linux/pack.sh <the perigree program> out`
 
-The license is MIT. The heavy font has its own, in `pack/heavy-license.txt`.
+The license is MIT. The heavy font has its own, in `pack/heavy-license.txt`, and so has the list of makers, in
+`pack/makers-license.txt`.

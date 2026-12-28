@@ -1,0 +1,698 @@
+// The page of the shield: who is in your network, what they are, who was here when, the programs that others can
+// connect to, and what the shield said. crew.peri asks for all this every 3 seconds and hands it over.
+use "look.peri"
+dock canvas, clock
+
+// Something that the shield knows: a device, a program that others can connect to, or a router.
+shape Thing {
+  kind: text
+  fine: truth
+  key: text
+  name: text
+}
+
+// What the shield found out about a device.
+shape Device {
+  number: text
+  address: text
+  maker: text
+  name: text
+  model: text
+  can: text
+  first: whole
+  last: whole
+  here: truth
+  kind: text
+  why: text
+}
+
+shape Visit {
+  number: text
+  since: whole
+  until: whole
+}
+
+body Home {
+  things = [] of Thing
+  devices = [] of Device
+  visits = [] of Visit
+  watched = [] of text
+  seen = [] of text
+  began = 0
+  // The names of our boards, by their address.
+  boards = table of text to text
+  // The part of the page we look at, the device that shows more, and how far it is moved.
+  tab = "devices"
+  open_ = ""
+  moved = 0.0
+  high_ = 0.0
+  week = false
+  sure = ""
+  spots = [] of Spot
+  // Which thing gets a name now, or "".
+  naming = ""
+  typed = ""
+  // Whether that is only what we suggest. Then the first letter begins anew.
+  offered = false
+  blink = true
+  emits redraw()
+  emits act(values: list of text)
+
+  on begin() {
+    clock.ring("home blink", 0.5)
+  }
+
+  on rang(what: text) {
+    if what == "home blink" {
+      set blink = not blink
+      clock.ring("home blink", 0.5)
+      if naming != "" {
+        emit redraw()
+      }
+    }
+  }
+
+  on placed(name: text, address: text) {
+    set boards[address] = name
+  }
+
+  on news(heard: text) {
+    set things = [] of Thing
+    set devices = [] of Device
+    set visits = [] of Visit
+    set watched = [] of text
+    set seen = [] of text
+    set began = 0
+    for line in split(heard, "\n") {
+      p = split(line, " ")
+      if p[0] == "know" and length(p) >= 3 {
+        if p[1] == "began" {
+          set began = to_whole(p[2]) else 0
+        } else if length(p) >= 4 and (p[2] == "known" or p[2] == "strange") {
+          add Thing {
+            kind = p[1],
+            fine = p[2] == "known",
+            key = p[3],
+            name = after_col(line, length(p[1]) + length(p[2]) + length(p[3]) + 8),
+          } to things
+        }
+      } else if p[0] == "dev" {
+        d = split(after_col(line, 4), " | ")
+        if length(d) >= 11 {
+          own = boards[d[1]] else ""
+          if d[3] == "" and own != "" and has(d[2], "Espressif") {
+            // One of our boards. We know its name from the other page.
+            set d[3] = own
+            set d[10] = "one of your programs runs on it"
+          }
+          add Device {
+            number = d[0],
+            address = d[1],
+            maker = d[2],
+            name = d[3],
+            model = d[4],
+            can = d[5],
+            first = to_whole(d[6]) else 0,
+            last = to_whole(d[7]) else 0,
+            here = d[8] == "here",
+            kind = d[9],
+            why = d[10],
+          } to devices
+        }
+      } else if p[0] == "visit" and length(p) == 4 {
+        add Visit {
+          number = p[1],
+          since = to_whole(p[2]) else 0,
+          until = to_whole(p[3]) else 0,
+        } to visits
+      } else if p[0] == "watch" and length(p) == 2 {
+        add p[1] to watched
+      } else if p[0] == "seen" {
+        add after_col(line, 5) to seen
+      }
+    }
+    set devices = in_order(devices, things)
+    emit redraw()
+  }
+
+  // ---- the mouse and the keys ----
+
+  on touched(x: real, y: real) {
+    what = spot_at(spots, x, y)
+    before = sure
+    set sure = ""
+    p = split(what, " ")
+    if p[0] == "tab" {
+      set tab = p[1]
+      set moved = 0.0
+      set naming = ""
+    } else if p[0] == "span" {
+      set week = p[1] == "week"
+    } else if p[0] == "open" {
+      if open_ == p[1] {
+        set open_ = ""
+      } else {
+        set open_ = p[1]
+      }
+      set naming = ""
+    } else if p[0] == "name" and length(p) == 3 {
+      set naming = after_col(what, 5)
+      set typed = ""
+      at = thing_at(things, p[1], p[2])
+      if at >= 0 {
+        if is_named(things[at].name) and p[1] == "device" {
+          set typed = called(things[at].name)
+        }
+      }
+      if typed == "" {
+        for d in devices {
+          if d.number == p[2] {
+            set typed = d.name
+          }
+        }
+      }
+      set offered = typed != ""
+      if p[1] == "door" {
+        // A program has a name already, so that is all.
+        set typed = ""
+        send self.keep_name()
+      }
+    } else if what == "keep" {
+      send self.keep_name()
+    } else if what == "leave" {
+      set naming = ""
+    } else if p[0] == "watch" {
+      emit act(["watch", p[1]])
+    } else if what == "learn" or p[0] == "forget" {
+      // These want a second click.
+      if before == what {
+        emit act(p)
+      } else {
+        set sure = what
+      }
+    }
+    emit redraw()
+  }
+
+  on letter(sign: text) {
+    if naming != "" and offered {
+      set typed = ""
+      set offered = false
+    }
+    if naming != "" and length(typed) < 40 {
+      set typed = "{typed}{sign}"
+      emit redraw()
+    }
+  }
+
+  on key(name: text) {
+    if naming != "" {
+      if name == "backspace" and offered {
+        set typed = ""
+        set offered = false
+      } else if name == "backspace" {
+        set typed = part(typed, 0, max(0, length(typed) - 1))
+      } else if name == "enter" {
+        send self.keep_name()
+      } else if name == "escape" {
+        set naming = ""
+      }
+      emit redraw()
+    }
+  }
+
+  on keep_name() {
+    for t in things {
+      if "{t.kind} {t.key}" == naming {
+        name = t.name
+        // A comma parts the name from the address behind it.
+        own = trim(replace(typed, ",", " "))
+        if own != "" {
+          set name = own
+          for one in split(t.name, ", ") {
+            if length(split(one, ".")) == 4 or starts(one, "port ") {
+              set name = "{own}, {one}"
+            }
+          }
+        }
+        emit act(["know", t.kind, t.key, name])
+      }
+    }
+    set naming = ""
+    emit redraw()
+  }
+
+  on scroll(amount: real) {
+    set moved = max(0.0, min(max(0.0, high_), moved + amount))
+    emit redraw()
+  }
+
+  on draw(look: Look, top_: real) {
+    set spots = [] of Spot
+    w = canvas.width()
+    h = canvas.height()
+    y = top_
+    strange = 0
+    for t in things {
+      if not t.fine {
+        set strange = strange + 1
+      }
+    }
+    here = 0
+    for d in devices {
+      if d.here {
+        set here = here + 1
+      }
+    }
+    left_ = began + 86400000 - clock.now()
+    say = "All is normal"
+    ink = look.live
+    below = "{here} devices are here, and it knows {length(devices)}"
+    if began == 0 {
+      set say = "Not here yet"
+      set ink = look.warn
+      set below = "Update Doctor Moon on its page to get the shield"
+    } else if strange > 0 {
+      set say = "Look at these"
+      set ink = look.main
+      set below = "Fine is what you know. If you don't, find out what it is"
+    } else if left_ > 0 {
+      set say = "Learning"
+      set ink = look.warn
+      set below = "For {long(left_ / 1000)} more. What it sees until then counts as normal"
+    }
+    if began > 0 and length(devices) == 0 {
+      set below = "To see what your devices are, click Update on the page of Doctor Moon"
+    }
+    canvas.circle(30.0, y + 18.0, 5.0, ink)
+    heavy(voice(look, say), 44.0, y + 7.0, 18.0, ink)
+    canvas.write(shorten(below, 12.0, w - 210.0), 24.0, y + 38.0, 12.0, look.dim)
+    if began > 0 {
+      label = "Learn anew"
+      if sure == "learn" {
+        set label = "Really?"
+      }
+      add button(look, "learn", label, "plain", w - 154.0, y, 130.0, 36.0) to spots
+    }
+    set y = y + 62.0
+
+    // The parts of this page.
+    names = ["devices", "timeline", "programs", "log"]
+    labels = ["Devices", "Timeline", "Programs", "Log"]
+    x = 24.0
+    for i in 0 to 3 {
+      odd = 0
+      for t in things {
+        if not t.fine and (i == 0 and t.kind != "door" or i == 2 and t.kind == "door") {
+          set odd = odd + 1
+        }
+      }
+      words = upper(labels[i])
+      if odd > 0 {
+        set words = "{words} {odd}"
+      }
+      wide = canvas.text_width(words, 13.0) + 28.0
+      color = look.dim
+      if tab == names[i] {
+        set color = look.pale
+        canvas.box(x, y + 28.0, wide, 3.0, look.main)
+      } else if odd > 0 {
+        set color = look.main
+      }
+      canvas.bold(true)
+      middle(words, x, y + 6.0, wide, 13.0, color)
+      canvas.bold(false)
+      add Spot { name = "tab {names[i]}", x = x, y = y, wide = wide, high = 32.0 } to spots
+      set x = x + wide
+    }
+    canvas.box(24.0, y + 31.0, w - 48.0, 1.0, look.lifted)
+    set y = y + 42.0
+    if tab == "devices" {
+      send self.draw_devices(look, y)
+    } else if tab == "timeline" {
+      send self.draw_timeline(look, y)
+    } else if tab == "programs" {
+      send self.draw_programs(look, y)
+    } else {
+      set high_ = to_real(length(seen)) * 22.0
+      draw_lines(look, seen, 24.0, y, w - 48.0, h - y - 16.0, moved)
+    }
+  }
+
+  // ---- devices ----
+
+  on draw_devices(look: Look, top_: real) {
+    w = canvas.width()
+    h = canvas.height()
+    canvas.only(0.0, top_, w, h - top_ - 8.0)
+    at = top_ - moved
+    for d in devices {
+      kind = "device"
+      place = thing_at(things, "device", d.number)
+      if place < 0 {
+        set place = thing_at(things, "router", d.number)
+        set kind = "router"
+      }
+      fine = true
+      if place >= 0 {
+        set fine = things[place].fine
+      }
+      more = open_ == d.number
+      typing = naming == "{kind} {d.number}"
+      high = 58.0
+      if more {
+        set high = 170.0
+      }
+      if typing {
+        set high = high + 46.0
+      }
+      if at > top_ - high and at < h {
+        fill = look.plate
+        edge = look.lifted
+        if not fine {
+          set fill = look.wash
+          set edge = look.main
+        } else if d.here {
+          set edge = look.live
+        }
+        canvas.box(24.0, at, 3.0, high - 6.0, edge)
+        canvas.box(27.0, at, w - 51.0, high - 6.0, fill)
+        add Spot {
+          name = "open {d.number}",
+          x = 24.0,
+          y = max(top_, at),
+          wide = w - 48.0,
+          high = min(high - 6.0, at + high - 6.0 - top_),
+        } to spots
+        ink = look.faint
+        since = "gone for {long((clock.now() - d.last) / 1000)}"
+        if d.here {
+          set ink = look.live
+          set since = "here for {long((clock.now() - came(visits, d)) / 1000)}"
+        }
+        canvas.circle(44.0, at + 18.0, 4.5, ink)
+        room = w - 330.0
+        canvas.bold(true)
+        canvas.write(shorten(title(d, things), 15.0, room), 58.0, at + 7.0, 15.0, look.pale)
+        canvas.bold(false)
+        canvas.write(shorten("{about(d)}  ·  {d.address}  ·  {since}", 12.0, room), 58.0, at + 30.0, 12.0, look.dim)
+        // Its buttons lie above the spot of the row, so they come after it.
+        right = w - 36.0
+        if place >= 0 and not typing {
+          if fine {
+            add button(look, "name {kind} {d.number}", "Name it", "plain", right - 104.0, at + 11.0, 104.0, 30.0) to spots
+          } else {
+            add button(look, "name {kind} {d.number}", "It's fine", "strong", right - 104.0, at + 11.0, 104.0, 30.0) to spots
+          }
+        }
+        label = "Watch"
+        how = "plain"
+        if holds(watched, d.number) {
+          set label = "Watched"
+          set how = "strong"
+        }
+        add button(look, "watch {d.number}", label, how, right - 220.0, at + 11.0, 108.0, 30.0) to spots
+        down = at + 56.0
+        if typing {
+          canvas.box(58.0, down, w - 330.0, 34.0, look.night)
+          canvas.box(58.0, down + 33.0, w - 330.0, 1.0, look.main)
+          hint = typed
+          color = look.pale
+          if typed == "" {
+            set hint = "A name of yours"
+            set color = look.faint
+          }
+          if offered {
+            set color = look.dim
+          }
+          canvas.write(shorten(hint, 14.0, w - 356.0), 68.0, down + 8.0, 14.0, color)
+          if blink {
+            canvas.box(68.0 + canvas.text_width(typed, 14.0), down + 7.0, 7.0, 19.0, look.main)
+          }
+          add button(look, "keep", "Fine", "strong", right - 220.0, down, 108.0, 34.0) to spots
+          add button(look, "leave", "Back", "plain", right - 104.0, down, 104.0, 34.0) to spots
+          set down = down + 46.0
+        }
+        if more {
+          rows = [
+            "What it is|{d.kind}, because {d.why}",
+            "It says|{told_(d)}",
+            "Number|{d.number}{made_up(d.number)}",
+            "First seen|{day_of(d.first)}",
+            "Last seen|{day_of(d.last)}",
+          ]
+          for i in 0 to length(rows) - 1 {
+            p = split(rows[i], "|")
+            canvas.write(p[0], 58.0, down + to_real(i) * 21.0, 12.0, look.faint)
+            canvas.write(shorten(p[1], 12.0, w - 320.0), 160.0, down + to_real(i) * 21.0, 12.0, look.dim)
+          }
+          if not d.here and place >= 0 {
+            say = "Remove"
+            if sure == "forget {kind} {d.number}" {
+              set say = "Really?"
+            }
+            add button(look, "forget {kind} {d.number}", say, "plain", right - 104.0, down + 66.0, 104.0, 30.0) to spots
+          }
+        }
+      }
+      set at = at + high
+    }
+    set high_ = at + moved - h + 16.0
+    if length(devices) == 0 {
+      canvas.write("Nothing yet. It looks about once a minute", 24.0, top_ + 8.0, 13.0, look.dim)
+    }
+    canvas.everywhere()
+  }
+
+  // ---- who was here when ----
+
+  on draw_timeline(look: Look, top_: real) {
+    w = canvas.width()
+    h = canvas.height()
+    how = ["strong", "plain"]
+    if week {
+      set how = ["plain", "strong"]
+    }
+    add button(look, "span day", "24 hours", how[0], 24.0, top_, 108.0, 28.0) to spots
+    add button(look, "span week", "7 days", how[1], 140.0, top_, 108.0, 28.0) to spots
+    names = min(230.0, w * 0.26)
+    left = 24.0 + names
+    room = w - left - 32.0
+    now = clock.now()
+    span = 86400000
+    step = 14400000
+    if week {
+      set span = span * 7
+      set step = 86400000
+    }
+    // Marks at whole hours or days, by the clock on the wall.
+    apart = clock.local() - now
+    y = top_ + 40.0
+    mark = (now + apart) / step * step - apart
+    while mark > now - span {
+      x = left + room * (1.0 - to_real(now - mark) / to_real(span))
+      canvas.box(x, y + 16.0, 1.0, h - y - 30.0, look.lifted)
+      d = date_of(mark + apart)
+      words = "{two(d.hour)}:00"
+      if week {
+        set words = "{two(d.month)}-{two(d.day)}"
+      }
+      wide = canvas.text_width(words, 11.0)
+      if x - wide / 2.0 > left - 10.0 and x + wide / 2.0 < w - 8.0 {
+        canvas.write(words, x - wide / 2.0, y, 11.0, look.faint)
+      }
+      set mark = mark - step
+    }
+    set y = y + 22.0
+    canvas.only(0.0, y, w, h - y - 8.0)
+    at = y - moved
+    for d in devices {
+      if at > y - 30.0 and at < h {
+        ink = look.dim
+        color = look.faint
+        if d.here {
+          set ink = look.pale
+          set color = look.live
+        }
+        place = thing_at(things, "device", d.number)
+        if place >= 0 {
+          if not things[place].fine {
+            set color = look.main
+          }
+        }
+        canvas.write(shorten(title(d, things), 13.0, names - 16.0), 24.0, at + 4.0, 13.0, ink)
+        canvas.box(left, at + 5.0, room, 14.0, look.plate)
+        for v in visits {
+          if v.number == d.number and v.until > now - span {
+            a = max(0.0, 1.0 - to_real(now - v.since) / to_real(span))
+            b = min(1.0, 1.0 - to_real(now - v.until) / to_real(span))
+            canvas.box(left + room * a, at + 5.0, max(2.0, room * (b - a)), 14.0, color)
+          }
+        }
+      }
+      set at = at + 28.0
+    }
+    set high_ = at + moved - h + 16.0
+    if length(devices) == 0 {
+      canvas.write("Nothing yet", 24.0, y + 8.0, 13.0, look.dim)
+    }
+    canvas.everywhere()
+  }
+
+  // ---- programs that others can connect to ----
+
+  on draw_programs(look: Look, top_: real) {
+    w = canvas.width()
+    h = canvas.height()
+    canvas.only(0.0, top_, w, h - top_ - 8.0)
+    at = top_ - moved
+    n = 0
+    for wanted in [false, true] {
+      for t in things {
+        if t.fine == wanted and t.kind == "door" {
+          set n = n + 1
+          if at > top_ - 58.0 and at < h {
+            fill = look.plate
+            edge = look.lifted
+            if not t.fine {
+              set fill = look.wash
+              set edge = look.main
+            }
+            canvas.box(24.0, at, 3.0, 52.0, edge)
+            canvas.box(27.0, at, w - 51.0, 52.0, fill)
+            canvas.bold(true)
+            canvas.write(shorten(t.key, 15.0, w - 200.0), 44.0, at + 7.0, 15.0, look.pale)
+            canvas.bold(false)
+            canvas.write(shorten("On this computer, {t.name}", 12.0, w - 200.0), 44.0, at + 30.0, 12.0, look.dim)
+            if not t.fine {
+              add button(look, "name door {t.key}", "It's fine", "strong", w - 140.0, at + 11.0, 104.0, 30.0) to spots
+            }
+          }
+          set at = at + 58.0
+        }
+      }
+    }
+    set high_ = at + moved - h + 16.0
+    if n == 0 {
+      canvas.write("Nothing yet", 24.0, top_ + 8.0, 13.0, look.dim)
+    }
+    canvas.everywhere()
+  }
+}
+
+// ---- words about devices ----
+
+fn thing_at(things: list of Thing, kind: text, key: text) -> whole {
+  for i in 0 to length(things) - 1 {
+    if things[i].kind == kind and things[i].key == key {
+      return i
+    }
+  }
+  return -1
+}
+
+// The name in shield.txt without the address behind it.
+fn called(name: text) -> text {
+  return split(name, ", ")[0]
+}
+
+// Whether the owner gave it a name. If not, it is only an address.
+fn is_named(name: text) -> truth {
+  return length(split(called(name), ".")) != 4
+}
+
+// The owner's name for it, its own, or what it is.
+fn title(d: Device, things: list of Thing) -> text {
+  for kind in ["device", "router"] {
+    at = thing_at(things, kind, d.number)
+    if at >= 0 {
+      if is_named(things[at].name) {
+        return called(things[at].name)
+      }
+    }
+  }
+  if d.name != "" {
+    return d.name
+  }
+  if d.kind == "Unknown" and d.maker != "" {
+    return "Something by {d.maker}"
+  }
+  return d.kind
+}
+
+fn about(d: Device) -> text {
+  words = d.kind
+  if words == "Unknown" {
+    set words = "Unknown kind"
+  }
+  if d.maker != "" {
+    return "{words} by {d.maker}"
+  }
+  return words
+}
+
+fn told_(d: Device) -> text {
+  words = d.name
+  if d.model != "" {
+    set words = trim("{words}  {d.model}")
+  }
+  if d.can != "" {
+    set words = trim("{words}  ({replace(d.can, " ", ", ")})")
+  }
+  if words == "" {
+    return "nothing"
+  }
+  return words
+}
+
+fn made_up(number: text) -> text {
+  if has("26ae", part(number, 1, 2)) {
+    return ", a made-up one, so it may come back with another"
+  }
+  return ""
+}
+
+// Since when it is here.
+fn came(visits: list of Visit, d: Device) -> whole {
+  at = d.last
+  for v in visits {
+    if v.number == d.number {
+      set at = v.since
+    }
+  }
+  return at
+}
+
+// The strange ones first, then those that are here, then the others, each by address.
+fn in_order(devices: list of Device, things: list of Thing) -> list of Device {
+  keys_ = [] of whole
+  for i in 0 to length(devices) - 1 {
+    d = devices[i]
+    rank = 2
+    if d.here {
+      set rank = 1
+    }
+    at = thing_at(things, "device", d.number)
+    if at >= 0 {
+      if not things[at].fine {
+        set rank = 0
+      }
+    }
+    p = split(d.address, ".")
+    last = 0
+    if length(p) == 4 {
+      set last = (to_whole(p[2]) else 0) * 256 + (to_whole(p[3]) else 0)
+    }
+    add (rank * 65536 + last) * 1000 + i to keys_
+  }
+  out = [] of Device
+  for one in sort(keys_) {
+    add devices[one mod 1000] to out
+  }
+  return out
+}
+
+fn day_of(at: whole) -> text {
+  d = date_of(at + clock.local() - clock.now())
+  return "{d.year}-{two(d.month)}-{two(d.day)} {two(d.hour)}:{two(d.minute)}"
+}

@@ -33,10 +33,16 @@ for name in core doctor_moon $(sed -n 's/^\([A-Za-z0-9_-][A-Za-z0-9_-]*\).*/\1/p
   fi
   echo "ward $name $told $falls $fresh"
 done
-for name in doctor_moon house_server shield; do
+for name in ears.py makers.txt; do
+  [ -e "$name" ] && [ -e "$crew/$name" ] && ! cmp -s "$crew/$name" "$name" && echo "missing $name"
+done
+for name in doctor_moon house_server shield ears.py makers.txt; do
   [ -e "$name" ] || echo "missing $name"
 done
 [ -f shield.txt ] && sed 's/^/know /' shield.txt
+[ -f devices.txt ] && sed 's/^/dev /' devices.txt
+[ -f visits.txt ] && tail -n 3000 visits.txt | sed 's/^/visit /'
+[ -f watch.txt ] && sed 's/^/watch /' watch.txt
 [ -f shield.log ] && tail -n 200 shield.log | sed 's/^/seen /'
 for log in moon.log core_keeps.log; do
   [ -f "$log" ] && tail -n 150 "$log"

@@ -339,3 +339,72 @@ fn indent_of(line: text) -> text {
   }
   return part(line, 0, n)
 }
+
+// The end of a log: what went wrong stands out, and so does what is fine again.
+fn draw_lines(look: Look, lines: list of text, x: real, y: real, wide: real, high: real, moved_: real) {
+  canvas.box(x, y, wide, high, look.plate)
+  canvas.box(x, y, 2.0, high, look.main)
+  if length(lines) == 0 {
+    canvas.write("Nothing yet", x + 16.0, y + 14.0, 13.0, look.dim)
+    return
+  }
+  canvas.only(x, y + 4.0, wide, high - 8.0)
+  at = y + high - 12.0 + moved_
+  for behind in 1 to length(lines) {
+    line = lines[length(lines) - behind]
+    // The day is only interesting if it isn't this one.
+    words = part(line, 11, length(line))
+    rest_ = part(words, 10, length(words))
+    rows = rows_of(rest_, 13.0, wide - 100.0)
+    set at = at - to_real(length(rows)) * 18.0 - 3.0
+    if at > y + high {
+      skip
+    }
+    if at < y - 20.0 {
+      stop
+    }
+    color = look.pale
+    if starts(rest_, "WARNING") {
+      set color = look.main
+    } else if starts(rest_, "  ") {
+      // The steps of a rescue.
+      set color = look.dim
+    } else if has(line, "is up") or has(line, "does well") or has(rest_, "n duty") {
+      set color = look.live
+    } else if has(line, "killed") or has(line, "crash") or has(line, "hung") or has(line, "hangs") or has(line, "damaged") or has(line, "is gone") or has(line, "ended") {
+      set color = look.warn
+    }
+    canvas.write(part(words, 0, 8), x + 14.0, at + 1.0, 11.0, look.faint)
+    for i in 0 to length(rows) - 1 {
+      canvas.write(rows[i], x + 80.0, at + to_real(i) * 18.0, 13.0, color)
+    }
+  }
+  canvas.everywhere()
+}
+
+fn long(seconds: whole) -> text {
+  if seconds < 120 {
+    return "{seconds} s"
+  } else if seconds < 7200 {
+    return "{seconds / 60} min"
+  } else if seconds < 172800 {
+    return "{seconds / 3600} h"
+  }
+  return "{seconds / 86400} days"
+}
+
+fn holds(words: list of text, word: text) -> truth {
+  for one in words {
+    if one == word {
+      return true
+    }
+  }
+  return false
+}
+
+fn two(n: whole) -> text {
+  if n < 10 {
+    return "0{n}"
+  }
+  return "{n}"
+}

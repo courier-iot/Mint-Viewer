@@ -30,6 +30,10 @@ else
     [ -e "$to/$one" ] || { say 5 "Adding $one"; put "$one"; }
   done
 fi
+# What the shield needs to find out what devices are.
+for one in ears.py makers.txt; do
+  cmp -s "$crew/$one" "$to/$one" || put "$one" || fail "$one can't be written"
+done
 [ -f "$to/wards.txt" ] || printf 'house_server house.txt\nshield shield.txt\n' > "$to/wards.txt"
 grep -q '^shield' "$to/wards.txt" || printf '\nshield shield.txt\n' >> "$to/wards.txt"
 if [ ! -f "$unit" ]; then

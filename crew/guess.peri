@@ -1,0 +1,236 @@
+// What a device in the network is, from what it says about itself and from who made it. It is only a guess, so
+// it always comes with why.
+
+shape Guess {
+  kind: text
+  why: text
+  // Whether the device said it itself. Then it is most likely right.
+  sure: truth
+}
+
+fn any_of(words: text, all: list of text) -> text {
+  for one in all {
+    if has(words, one) {
+      return one
+    }
+  }
+  return ""
+}
+
+// 'can' are the things that it offers, with spaces around each.
+fn guess(maker: text, name: text, model: text, can: text, made_up: truth, router: truth) -> Guess {
+  if router {
+    return Guess { kind = "Router", why = "it leads to the internet", sure = true }
+  }
+  offers = " {lower(can)} "
+  words = lower("{name} {model}")
+  who = lower(maker)
+
+  // What it offers says the most.
+  for pair in [
+    " ipp =Printer=it prints",
+    " ipps =Printer=it prints",
+    " pdl-datastream =Printer=it prints",
+    " printer =Printer=it prints",
+    " upnp-printer =Printer=it prints",
+    " scanner =Printer=it scans",
+    " androidtvremote2 =TV=it can be used as a TV",
+    " amzn-wplay =Streaming stick or TV=it plays videos from others",
+    " upnp-internetgatewaydevice =Network device=it routes to other networks",
+    " upnp-wlanaccesspointdevice =Network device=it is a Wi-Fi access point",
+    " upnp-zoneplayer =Speaker=it plays music",
+    " sonos =Speaker=it plays music",
+    " rtsp =Camera=it shows video",
+    " axis-video =Camera=it shows video",
+    " hue =Smart home=it controls lights",
+    " hap =Smart home=it can be used in smart homes",
+    " matter =Smart home=it can be used in smart homes",
+    " esphomelib =ESP board=it runs ESPHome",
+    " arduino =ESP board=it takes programs over the Wi-Fi",
+    " home-assistant =Server=it runs Home Assistant",
+    " plexmediasvr =Server=it runs Plex",
+    " netbios =Computer=it answers as Windows does",
+    " smb =Computer=it shares files",
+    " workstation =Computer=it calls itself a workstation",
+    " rfb =Computer=its screen can be used from afar",
+    " sftp-ssh =Computer=it can be used from afar",
+    " ssh =Computer=it can be used from afar",
+  ] {
+    p = split(pair, "=")
+    if has(offers, p[0]) {
+      return Guess { kind = p[1], why = p[2], sure = true }
+    }
+  }
+  if has(offers, " googlecast ") {
+    kind = "TV or streaming stick"
+    if any_of(words, ["home", "mini", "speaker", "audio", "nest"]) != "" and not has(words, "tv") {
+      set kind = "Speaker"
+    }
+    return Guess { kind = kind, why = "others can play on it", sure = true }
+  }
+  if has(offers, " upnp-mediarenderer ") {
+    if any_of(words, ["tv", "bravia", "webos", "roku", "fire"]) != "" {
+      return Guess { kind = "TV", why = "others can play on it", sure = true }
+    }
+    return Guess { kind = "TV or speaker", why = "others can play on it", sure = true }
+  }
+  if has(offers, " upnp-mediaserver ") {
+    return Guess { kind = "Server", why = "it offers music and videos", sure = true }
+  }
+
+  // Then its name.
+  for pair in [
+    "pixel=Phone",
+    "galaxy=Phone or tablet",
+    "phone=Phone",
+    "oneplus=Phone",
+    "redmi=Phone",
+    "moto-=Phone",
+    "android=Phone or tablet",
+    "tablet=Tablet",
+    "kindle=Tablet",
+    "watch=Watch",
+    "desktop-=Computer",
+    "laptop=Computer",
+    "macbook=Computer",
+    "thinkpad=Computer",
+    "-pc=Computer",
+    "chromebook=Computer",
+    "steamdeck=Game console",
+    "playstation=Game console",
+    "xbox=Game console",
+    "nintendo=Game console",
+    "switch=Game console",
+    "roku=TV or streaming stick",
+    "chromecast=TV or streaming stick",
+    "firetv=TV or streaming stick",
+    "fire tv=TV or streaming stick",
+    "bravia=TV",
+    "echo=Speaker",
+    "speaker=Speaker",
+    "printer=Printer",
+    "camera=Camera",
+    "doorbell=Camera",
+    "thermostat=Smart home",
+    "vacuum=Smart home",
+    "plug=Smart home",
+    "bulb=Smart home",
+    "light=Smart home",
+    "esp32=ESP board",
+    "esp-=ESP board",
+    "esp_=ESP board",
+    "espressif=ESP board",
+    "raspberry=Small computer",
+    "nas=Server",
+    "server=Server",
+  ] {
+    p = split(pair, "=")
+    if has(words, p[0]) {
+      return Guess { kind = p[1], why = "it is called {trim("{name} {model}")}", sure = false }
+    }
+  }
+
+  // Then who made it, or its part for the network.
+  for pair in [
+    "espressif=ESP board",
+    "raspberry=Small computer",
+    "nintendo=Game console",
+    "sony interactive=Game console",
+    "roku=TV or streaming stick",
+    "amazon=Echo, Fire TV or Kindle",
+    "sonos=Speaker",
+    "bose=Speaker",
+    "philips lighting=Smart home",
+    "signify=Smart home",
+    "tuya=Smart home",
+    "ecobee=Smart home",
+    "irobot=Smart home",
+    "ikea=Smart home",
+    "midea=Smart home",
+    "belkin=Smart home",
+    "wyze=Camera",
+    "hikvision=Camera",
+    "dahua=Camera",
+    "arlo=Camera",
+    "ring=Camera or doorbell",
+    "canon=Printer",
+    "epson=Printer",
+    "brother=Printer",
+    "lexmark=Printer",
+    "wistron=Computer",
+    "dell=Computer",
+    "lenovo=Computer",
+    "intel=Computer",
+    "azurewave=Computer",
+    "liteon=Computer",
+    "foxconn=Computer or console",
+    "micro-star=Computer",
+    "gigabyte=Computer",
+    "asustek=Computer",
+    "asrock=Computer",
+    "framework=Computer",
+    "hewlett packard=Computer or printer",
+    "hp=Computer or printer",
+    "vizio=TV",
+    "tcl=TV or phone",
+    "hisense=TV",
+    "lg=TV, phone or appliance",
+    "samsung=Phone, tablet or TV",
+    "motorola=Phone",
+    "oneplus=Phone",
+    "oppo=Phone",
+    "vivo=Phone",
+    "xiaomi=Phone or smart home",
+    "google=Phone, speaker or TV",
+    "huawei device=Phone",
+    "ubiquiti=Network device",
+    "tp-link=Network or smart home",
+    "netgear=Network device",
+    "d-link=Network device",
+    "eero=Network device",
+    "arcadyan=Network device",
+    "sagemcom=Network device",
+    "cisco=Network device",
+    "actiontec=Network device",
+    "zyxel=Network device",
+    "synology=Server",
+    "qnap=Server",
+    "western digital=Server",
+    "supermicro=Server",
+  ] {
+    p = split(pair, "=")
+    // Short names have to be the whole first word: "hp" isn't in "sharp".
+    if starts("{who} ", "{p[0]} ") or length(p[0]) > 6 and has(who, p[0]) {
+      return Guess { kind = p[1], why = "it was made by {maker}", sure = false }
+    }
+  }
+  if made_up {
+    return Guess {
+      kind = "Phone, tablet or laptop",
+      why = "its number is a made-up one, which these use so that nobody can follow them",
+      sure = false,
+    }
+  }
+  if maker != "" {
+    return Guess {
+      kind = "Unknown",
+      why = "it was made by {maker}, and says nothing",
+      sure = false,
+    }
+  }
+  return Guess { kind = "Unknown", why = "it says nothing", sure = false }
+}
+
+// Which of the names that a device gives is good for people. Some only give a long number.
+fn good_name(name: text) -> truth {
+  if length(name) < 2 or lower(name) == "localhost" or lower(name) == "android" or lower(name) == "unknown" {
+    return false
+  }
+  digits = 0
+  for sign in letters(lower(name)) {
+    if has("0123456789abcdef-:_", sign) {
+      set digits = digits + 1
+    }
+  }
+  return digits < length(name) or length(name) < 8
+}

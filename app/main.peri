@@ -5,6 +5,7 @@ dock canvas, near, clock, files, phone, tools, web
 use "look.peri"
 use "boards.peri"
 use "crew.peri"
+use "home.peri"
 use "updates.peri"
 
 body App {
@@ -12,6 +13,8 @@ body App {
   version = ""
   update = ""
   ready = false
+  // What Doctor Moon is up to; see crew.peri. Without him there is nothing to see of the shield.
+  mood = ""
   strange = 0
   down = 0
   spots = [] of Spot
@@ -22,10 +25,15 @@ body App {
   waiting = false
   emits boards_draw(look: Look, top_: real)
   emits crew_draw(look: Look, top_: real)
+  emits home_draw(look: Look, top_: real)
   emits boards_touched(x: real, y: real)
   emits crew_touched(x: real, y: real)
+  emits home_touched(x: real, y: real)
   emits boards_scroll(amount: real)
   emits crew_scroll(amount: real)
+  emits home_scroll(amount: real)
+  emits home_letter(sign: text)
+  emits home_key(name: text)
   emits crew_page(which: text)
   emits update_wanted()
 
@@ -64,6 +72,8 @@ body App {
     canvas.clear(look.night)
     if page == "boards" {
       emit boards_draw(look, 92.0)
+    } else if page == "shield" and mood == "fine" {
+      emit home_draw(look, 92.0)
     } else {
       emit crew_draw(look, 92.0)
     }
@@ -147,6 +157,8 @@ body App {
       send self.redraw()
     } else if y > 80.0 and page == "boards" {
       emit boards_touched(x, y)
+    } else if y > 80.0 and page == "shield" and mood == "fine" {
+      emit home_touched(x, y)
     } else if y > 80.0 {
       emit crew_touched(x, y)
     }
@@ -159,7 +171,24 @@ body App {
     } else if page == "moon" {
       emit crew_scroll(amount)
     } else {
-      emit crew_scroll(0.0 - amount)
+      emit home_scroll(0.0 - amount)
+    }
+  }
+
+  on is_now(say: text) {
+    set mood = say
+    send self.redraw()
+  }
+
+  on letter(sign: text) {
+    if page == "shield" {
+      emit home_letter(sign)
+    }
+  }
+
+  on key(name: text) {
+    if page == "shield" {
+      emit home_key(name)
     }
   }
 
@@ -177,6 +206,7 @@ mission {
   app = launch App
   boards = launch Boards
   crew = launch Crew
+  home = launch Home
   updates = launch Updates
 
   link near.found -> boards.found
@@ -187,12 +217,21 @@ mission {
   link near.failed -> boards.failed
   link clock.rang -> boards.rang
   link boards.redraw -> app.redraw
+  link boards.placed -> home.placed
 
   link tools.wrote -> crew.wrote
   link tools.done -> crew.done
   link clock.rang -> crew.rang
-  link canvas.typed -> crew.letter
-  link canvas.pressed -> crew.key
+  link crew.looked -> home.news
+  link crew.looked -> boards.looked
+  link crew.mood -> app.is_now
+  link home.act -> crew.act
+  link home.redraw -> app.redraw
+  link clock.rang -> home.rang
+  link canvas.typed -> app.letter
+  link canvas.pressed -> app.key
+  link app.home_letter -> home.letter
+  link app.home_key -> home.key
   link crew.redraw -> app.redraw
   link crew.counted -> app.counted
 
@@ -210,6 +249,9 @@ mission {
   link app.crew_draw -> crew.draw
   link app.crew_touched -> crew.touched
   link app.crew_scroll -> crew.scroll
+  link app.home_draw -> home.draw
+  link app.home_touched -> home.touched
+  link app.home_scroll -> home.scroll
   link app.crew_page -> crew.show_page
   link clock.rang -> app.rang
   link canvas.touched -> app.touched
@@ -221,5 +263,6 @@ mission {
   send app.begin()
   send boards.begin()
   send crew.begin()
+  send home.begin()
   send updates.begin()
 }

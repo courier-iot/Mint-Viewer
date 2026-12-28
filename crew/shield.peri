@@ -1,7 +1,6 @@
 // The planetary shield, its first step: it watches the home network from a Linux computer, learns what is
 // normal, and warns about what isn't. It only warns. It never blocks anything or anyone.
-//   perigree build examples/shield.peri
-// Leave it running, or let Doctor Moon look after it: a line "shield shield.txt" in wards.txt.
+// Doctor Moon looks after it: there is a line "shield shield.txt" in wards.txt.
 //
 // For the first day it learns: all that it sees then counts as normal. After that it warns about
 //   - a device that was never here before
@@ -13,12 +12,24 @@
 // a line there, and a name of your own at its end. To have it learn anew, delete that file. All
 // warnings are in shield.log, on the screen, and in the Board viewer, where it is a board called Shield.
 //
-// A device can change the number that it is known by, so this doesn't stop someone who knows what they do.
+// It also finds out what the devices are. ears.py listens to what they call out by themselves, and asks those
+// that stay quiet. makers.txt tells who made them by the first half of their number. All that goes into devices.txt,
+// and visits.txt has who was here when. In watch.txt are the numbers of devices whose coming and going it tells.
+//
+// A device can change the number that it is known by, and say about itself what it wants. So this doesn't stop
+// someone who knows what they do.
 dock tools, near, clock, files, screen
+
+use "guess.peri"
 
 // How long it learns, in hours, and how many seconds are between two looks.
 learning = 24
-between = 120.0
+between = 50.0
+// A device that is asleep doesn't always answer. It is gone after so many milliseconds without an answer.
+patience = 420000
+// How often to ask a quiet device again who it is, and how long visits are kept, in milliseconds.
+again = 21600000
+memory = 691200000
 // This many wrong passwords between two looks are too many.
 many = 5
 code = "STAR-2077"
@@ -99,8 +110,38 @@ shape Thing {
   name: text
 }
 
+// What a device says about itself, and when it was here.
+shape Device {
+  number: text
+  address: text
+  maker: text
+  name: text
+  model: text
+  // What it offers, with spaces between.
+  can: text
+  first: whole
+  last: whole
+  here: truth
+  asked_at: whole
+}
+
+// A device was here from then to then.
+shape Visit {
+  number: text
+  from: whole
+  until: whole
+}
+
 body Shield {
   things = [] of Thing
+  devices = [] of Device
+  visits = [] of Visit
+  watched = [] of text
+  // New ones that nobody was told about yet, because we first ask them who they are.
+  fresh = [] of text
+  router = ""
+  asking = false
+  saved_at = 0
   // When it began to learn, and when it last looked for wrong passwords, in seconds since 1970.
   began = 0
   since = 0
@@ -113,8 +154,10 @@ body Shield {
 
   on begin() {
     send self.load()
+    send self.load_devices()
     send self.hello()
     send self.look()
+    send self.listen()
   }
 
   on hello() {
@@ -156,6 +199,7 @@ body Shield {
       send self.hello()
     }
     set things = all
+    set watched = split(replace(files.read("watch.txt") else "", "\n", " "), " ")
   }
 
   on save() {
@@ -175,6 +219,229 @@ body Shield {
     }
   }
 
+  // ---- who they are ----
+
+  // It goes on from where it stopped. Someone who was here a moment ago still is.
+  on load_devices() {
+    for line in split(files.read("devices.txt") else "", "\n") {
+      p = split(line, " | ")
+      if length(p) >= 8 {
+        last = to_whole(p[7]) else 0
+        add Device {
+          number = p[0],
+          address = p[1],
+          maker = p[2],
+          name = p[3],
+          model = p[4],
+          can = p[5],
+          first = to_whole(p[6]) else 0,
+          last = last,
+          here = clock.now() - last < patience,
+          asked_at = 0,
+        } to devices
+      }
+    }
+    for line in split(files.read("visits.txt") else "", "\n") {
+      p = split(line, " ")
+      if length(p) == 3 {
+        add Visit {
+          number = p[0],
+          from = to_whole(p[1]) else 0,
+          until = to_whole(p[2]) else 0,
+        } to visits
+      }
+    }
+  }
+
+  on save_devices() {
+    set saved_at = clock.now()
+    out = [] of text
+    for d in devices {
+      g = guess(d.maker, d.name, d.model, d.can, is_made_up(d.number), d.address == router)
+      here = "gone"
+      if d.here {
+        set here = "here"
+      }
+      add join([
+        d.number,
+        d.address,
+        d.maker,
+        d.name,
+        d.model,
+        d.can,
+        "{d.first}",
+        "{d.last}",
+        here,
+        g.kind,
+        g.why,
+      ], " | ") to out
+    }
+    files.save("devices.txt", "{join(out, "\n")}\n") else problem {
+      emit told("What it knows about devices can't be kept: {problem}")
+    }
+    rows = [] of text
+    kept = [] of Visit
+    for v in visits {
+      if clock.now() - v.until < memory {
+        add v to kept
+        add "{v.number} {v.from} {v.until}" to rows
+      }
+    }
+    set visits = kept
+    files.save("visits.txt", "{join(rows, "\n")}\n") else { }
+  }
+
+  on listen() {
+    tools.run("listen", "python3", ["-I", "ears.py", "listen", "600"], "")
+  }
+
+  // One line of ears.py: clue, the address, what it is, and the words.
+  on clue(line: text) {
+    p = split(line, " ")
+    if length(p) < 4 or p[0] != "clue" {
+      return
+    }
+    words = trim(replace(after(line, 3), "|", "/"))
+    for i in 0 to length(devices) - 1 {
+      // Only one of those with this address is here.
+      if devices[i].address == p[1] and devices[i].here {
+        before = "{devices[i].name}{devices[i].model}{devices[i].can}{devices[i].maker}"
+        if p[2] == "says" and good_name(words) {
+          // What it calls itself for people is better than its name in the network.
+          set devices[i].name = words
+        } else if p[2] == "name" and good_name(words) and devices[i].name == "" {
+          set devices[i].name = words
+        } else if p[2] == "model" and devices[i].model == "" {
+          set devices[i].model = words
+        } else if p[2] == "maker" and devices[i].maker == "" {
+          set devices[i].maker = words
+        } else if p[2] == "can" {
+          one = replace(words, " ", "-")
+          if not has(" {devices[i].can} ", " {one} ") and length(devices[i].can) < 400 {
+            set devices[i].can = trim("{devices[i].can} {one}")
+          }
+        }
+        if before != "{devices[i].name}{devices[i].model}{devices[i].can}{devices[i].maker}" {
+          // Keep it soon, but not at each word.
+          set saved_at = 0
+        }
+      }
+    }
+  }
+
+  // Someone is here. Gives those a place that are new to us.
+  on seen(number: text, address: text, maker: text) {
+    now = clock.now()
+    at = device_at(devices, number)
+    if at < 0 {
+      add Device {
+        number = number,
+        address = address,
+        maker = maker,
+        name = "",
+        model = "",
+        can = "",
+        first = now,
+        last = now,
+        here = true,
+        asked_at = 0,
+      } to devices
+      add Visit { number = number, from = now, until = now } to visits
+      set saved_at = 0
+      return
+    }
+    if maker != "" {
+      set devices[at].maker = maker
+    }
+    set devices[at].address = address
+    set devices[at].last = now
+    // The visit goes on, or it is a new one.
+    for i in 0 to length(visits) - 1 {
+      k = length(visits) - 1 - i
+      if visits[k].number == number {
+        if devices[at].here or now - visits[k].until < patience {
+          set visits[k].until = now
+        } else {
+          add Visit { number = number, from = now, until = now } to visits
+        }
+        stop
+      }
+    }
+    if not devices[at].here {
+      set devices[at].here = true
+      set saved_at = 0
+      if holds(watched, number) {
+        send self.tell_owner("{title(devices[at], things)} is here")
+      }
+    }
+  }
+
+  // Who hasn't answered for long is gone, and who is quiet gets asked.
+  on after_look() {
+    now = clock.now()
+    ask = [] of text
+    for i in 0 to length(devices) - 1 {
+      if devices[i].here and now - devices[i].last > patience {
+        set devices[i].here = false
+        set saved_at = 0
+        if holds(watched, devices[i].number) {
+          send self.tell_owner("{title(devices[i], things)} is gone")
+        }
+      }
+      new_ = holds(fresh, devices[i].number)
+      if devices[i].here and (new_ or devices[i].name == "" and now - devices[i].asked_at > again) {
+        // First give it some time to say it by itself.
+        if new_ or now - devices[i].first > 180000 {
+          set devices[i].asked_at = now
+          add devices[i].address to ask
+        }
+      }
+    }
+    if length(ask) > 0 and not asking {
+      set asking = true
+      values = ["-I", "ears.py", "ask", router]
+      for one in ask {
+        add one to values
+      }
+      tools.run("ask", "python3", values, "")
+    } else if length(fresh) > 0 and not asking {
+      send self.introduce()
+    }
+    if now - saved_at > 300000 {
+      send self.save_devices()
+    }
+  }
+
+  // Now we know what there is to know about the new ones.
+  on introduce() {
+    names = fresh
+    set fresh = [] of text
+    for number in names {
+      at = device_at(devices, number)
+      if at >= 0 {
+        d = devices[at]
+        what = describe(d, router)
+        thing = place(things, "device", number)
+        fine = true
+        if thing >= 0 {
+          set fine = things[thing].fine
+        }
+        if fine {
+          emit told("Learned a device: {what}. {d.address} ({number})")
+        } else {
+          send self.warn("a new device is in the network: {what}. {d.address} ({number}){twin(d, devices, things)}")
+        }
+      }
+    }
+    send self.save_devices()
+  }
+
+  // Something that the owner wants to know, and that is no warning.
+  on tell_owner(words: text) {
+    emit told(words)
+    tools.run("show", "notify-send", ["Planetary shield", words], "")
+  }
+
   on look() {
     set heard = ""
     tools.run("look", "bash", ["-c", questions(since)], "")
@@ -184,11 +451,27 @@ body Shield {
   on wrote(who: text, words: text) {
     if who == "look" {
       set heard = "{heard}{words}"
+    } else if who == "listen" or who == "ask" {
+      for line in split(words, "\n") {
+        send self.clue(line)
+      }
     }
   }
 
   on done(who: text, result: whole, output: text) {
-    if who != "look" {
+    if who == "ask" {
+      set asking = false
+      send self.introduce()
+      return
+    } else if who == "listen" {
+      // It stops by itself now and then. Without python3 there is nothing to hear.
+      if result == 0 {
+        send self.listen()
+      } else {
+        clock.ring("listen", 600.0)
+      }
+      return
+    } else if who != "look" {
       return
     }
     clock.ring("look", between)
@@ -201,15 +484,24 @@ body Shield {
   }
 
   on judge() {
-    router = ""
+    gate = ""
     near_ = table of text to text
+    makers = table of text to text
+    for line in split(heard, "\n") {
+      p = split(trim(line), " ")
+      if p[0] == "maker" and length(p) >= 3 {
+        set makers[p[1]] = after(trim(line), 2)
+      }
+    }
     for line in split(heard, "\n") {
       p = split(trim(line), " ")
       if p[0] == "me" and length(p) == 3 {
-        set router = p[2]
+        set gate = p[2]
+        set router = gate
       } else if p[0] == "near" and length(p) == 3 {
         set near_[p[2]] = p[1]
-        if p[1] == router {
+        send self.seen(p[2], p[1], makers[part(replace(p[2], ":", ""), 0, 6)] else "")
+        if p[1] == gate {
           send self.router_is(p[2], p[1])
         } else {
           send self.device(p[2], p[1])
@@ -222,9 +514,10 @@ body Shield {
         send self.passwords(to_whole(p[1]) else 0)
       }
     }
-    if router == "" {
+    if gate == "" {
       emit known("State", "No network")
     } else {
+      send self.after_look()
       send self.finish(length(near_))
     }
   }
@@ -279,11 +572,7 @@ body Shield {
       name = "{address}, first here {when_()}",
     } to things
     send self.save()
-    if fine {
-      emit told("Learned a device: {address} ({number})")
-    } else {
-      send self.warn("a new device is in the network: {address} ({number}){hidden(number)}")
-    }
+    add number to fresh
   }
 
   on router_is(number: text, address: text) {
@@ -308,7 +597,7 @@ body Shield {
       } to things
       at = place(things, "device", number)
       if at >= 0 {
-        send self.warn("{things[at].name} ({number}) now answers as the router. It could read what goes to the internet")
+        send self.warn("{called(things[at].name)} ({number}) now answers as the router. It could read what goes to the internet")
       } else {
         send self.warn("the router is another one than usual ({number}). Fine if you changed it. If not, someone may be in between")
       }
@@ -342,13 +631,15 @@ body Shield {
 
   on passwords(wrong: whole) {
     if wrong >= many {
-      send self.warn("{wrong} wrong passwords for this computer in the last {round(between / 60.0)} minutes")
+      send self.warn("{wrong} wrong passwords for this computer in the last minute")
     }
   }
 
   on rang(what: text) {
     if what == "look" {
       send self.look()
+    } else if what == "listen" {
+      send self.listen()
     }
   }
 }
@@ -359,7 +650,8 @@ fn self_learning(began: whole) -> truth {
 
 // Which question brings which line: me is our address and the router's, near a device, door a program that
 // others can connect to, and wrong how many passwords didn't fit. Devices only show up after someone
-// spoke to them, so each address gets one empty packet first.
+// spoke to them, so each address gets one empty packet first. Linux then takes some seconds to ask those once
+// more who were here a while ago.
 fn questions(since: whole) -> text {
   return join([
     "export LC_ALL=C PATH=$PATH:/usr/sbin:/sbin",
@@ -371,8 +663,10 @@ fn questions(since: whole) -> text {
     "echo me $me $gate",
     "net=$(echo $me | cut -d. -f1-3)",
     "for i in $(seq 254); do echo > /dev/udp/$net.$i/9; done 2>/dev/null",
-    "sleep 3",
-    "ip -4 neigh show dev $dev | sed -nE 's/^([0-9.]+) .*lladdr ([0-9a-f:]+) .*/near \\1 \\2/p'",
+    "sleep 9",
+    "all=$(ip -4 neigh show dev $dev nud reachable | sed -nE 's/^([0-9.]+) .*lladdr ([0-9a-f:]+).*/\\1 \\2/p')",
+    "echo \"$all\" | cut -d' ' -f2 | tr -d : | cut -c1-6 | sort -u | while read -r one; do [ -n \"$one\" ] && grep -m1 \"^$one \" makers.txt; done 2>/dev/null | sed 's/^/maker /'",
+    "echo \"$all\" | sed -n 's/^[0-9]/near &/p'",
     "fi",
     "ss -Hltnp | sed -nE -e 's/^LISTEN +[0-9]+ +[0-9]+ +([^ ]+):([0-9]+) .*users:..\"([^\"]+)\".*/door \\1 \\2 \\3/p' -e t -e 's/^LISTEN +[0-9]+ +[0-9]+ +([^ ]+):([0-9]+) .*/door \\1 \\2/p'",
     "echo wrong $(journalctl -q --since @{since} -o cat -t sshd -t sshd-session 2>/dev/null | grep -c 'Failed password')",
@@ -381,9 +675,95 @@ fn questions(since: whole) -> text {
 }
 
 // Phones give a made-up number to each network, which starts in a certain way.
-fn hidden(number: text) -> text {
-  if has("26ae", letters(number)[1]) {
-    return ". Its number is a made-up one, as phones have"
+fn is_made_up(number: text) -> truth {
+  return length(number) > 1 and has("26ae", letters(number)[1])
+}
+
+fn device_at(devices: list of Device, number: text) -> whole {
+  for i in 0 to length(devices) - 1 {
+    if devices[i].number == number {
+      return i
+    }
+  }
+  return -1
+}
+
+fn holds(words: list of text, word: text) -> truth {
+  for one in words {
+    if one == word {
+      return true
+    }
+  }
+  return false
+}
+
+// The name in shield.txt without the address behind it.
+fn called(name: text) -> text {
+  return split(name, ", ")[0]
+}
+
+// Whether the owner gave it a name. If not, it is only an address.
+fn is_named(name: text) -> truth {
+  return length(split(called(name), ".")) != 4
+}
+
+// What to call it: by the owner's name, by its own, or by what it probably is.
+fn title(d: Device, things: list of Thing) -> text {
+  at = place(things, "device", d.number)
+  if at >= 0 {
+    if is_named(things[at].name) {
+      return called(things[at].name)
+    }
+  }
+  if d.name != "" {
+    return d.name
+  }
+  g = guess(d.maker, d.name, d.model, d.can, is_made_up(d.number), false)
+  return "{g.kind} at {d.address}"
+}
+
+// Like: "Living room", a TV by Samsung.
+fn describe(d: Device, router: text) -> text {
+  g = guess(d.maker, d.name, d.model, d.can, is_made_up(d.number), d.address == router)
+  words = g.kind
+  if not starts(words, "Echo") {
+    // Only the first letter gets small, and not that of TV and ESP.
+    if part(words, 1, 2) == lower(part(words, 1, 2)) {
+      set words = "{lower(part(words, 0, 1))}{after_first(words)}"
+    }
+  }
+  if g.kind == "Unknown" {
+    set words = "nobody knows what"
+  } else if not g.sure {
+    set words = "probably: {words}"
+  }
+  if d.maker != "" {
+    set words = "{words}, by {d.maker}"
+  }
+  if d.name != "" {
+    return "{d.name} ({words})"
+  }
+  return words
+}
+
+fn after_first(words: text) -> text {
+  return part(words, 1, length(words))
+}
+
+// Phones may come back with another number. Say so if one with the same name is known.
+fn twin(d: Device, devices: list of Device, things: list of Thing) -> text {
+  if d.name == "" {
+    return ""
+  }
+  for other in devices {
+    if other.number != d.number and other.name == d.name {
+      at = place(things, "device", other.number)
+      if at >= 0 {
+        if things[at].fine {
+          return ". It has the same name as {title(other, things)}, which you know. Phones change their number at times"
+        }
+      }
+    }
   }
   return ""
 }

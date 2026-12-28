@@ -1,5 +1,5 @@
-// Doctor Moon, the programs that it looks after, and the shield. This body asks how they are every 3 seconds
-// and draws both of their pages. All that it does goes through the short programs in the folder crew, so
+// Doctor Moon and the programs that it looks after. This body asks how they and the shield are every 3 seconds
+// and draws its page; home.peri has the one of the shield. All that it does goes through the short programs in the folder crew, so
 // everyone can read what happens.
 use "look.peri"
 dock canvas, clock, tools
@@ -12,22 +12,11 @@ shape Ward {
   older: truth  // than the one that came with this app
 }
 
-// Something that the shield knows: a device, a program that others can connect to, or a router.
-shape Thing {
-  kind: text
-  fine: truth
-  key: text
-  name: text
-}
-
 body Crew {
   // "" until we know, "none", "on" or "off"
   state = ""
   wards = [] of Ward
   missing = 0
-  things = [] of Thing
-  began = 0
-  seen = [] of text
   log = [] of text
   heard = ""
   problem = ""
@@ -42,23 +31,20 @@ body Crew {
   sure = ""
   moved = 0.0
   spots = [] of Spot
-  // Which thing gets a name now, or "".
-  naming = ""
-  typed = ""
-  blink = true
   emits redraw()
+  // What the shield knows, for its page, and what there is to see here: "" nothing yet, "none", "busy" or "fine".
+  emits looked(heard: text)
+  emits mood(say: text)
   emits counted(strange: whole, down: whole)
 
   on begin() {
     send self.ask()
-    clock.ring("blink", 0.5)
   }
 
   on show_page(which: text) {
     set page = which
     set moved = 0.0
     set sure = ""
-    set naming = ""
   }
 
   on ask() {
@@ -112,6 +98,7 @@ body Crew {
       clock.ring("ask", 3.0)
     } else if who == "setup" {
       set busy = false
+      send self.tell_mood()
       if result != 0 and problem == "" {
         set problem = "Problem: that didn't work. The lines below say how far it came"
       }
@@ -126,11 +113,8 @@ body Crew {
 
   on read() {
     set wards = [] of Ward
-    set things = [] of Thing
-    set seen = [] of text
     set log = [] of text
     set missing = 0
-    set began = 0
     strange = 0
     down = 0
     for line in split(heard, "\n") {
@@ -151,21 +135,9 @@ body Crew {
       } else if p[0] == "missing" {
         set missing = missing + 1
       } else if p[0] == "know" and length(p) >= 3 {
-        if p[1] == "began" {
-          set began = to_whole(p[2]) else 0
-        } else if length(p) >= 4 and (p[2] == "known" or p[2] == "strange") {
-          add Thing {
-            kind = p[1],
-            fine = p[2] == "known",
-            key = p[3],
-            name = after_col(line, length(p[1]) + length(p[2]) + length(p[3]) + 8),
-          } to things
-          if p[2] == "strange" {
-            set strange = strange + 1
-          }
+        if length(p) >= 4 and p[2] == "strange" {
+          set strange = strange + 1
         }
-      } else if p[0] == "seen" {
-        add after_col(line, 5) to seen
       } else if p[0] == "log" {
         add after_col(line, 4) to log
       }
@@ -174,6 +146,8 @@ body Crew {
       set down = 0
     }
     emit counted(strange, down)
+    emit looked(heard)
+    send self.tell_mood()
     emit redraw()
   }
 
@@ -184,12 +158,16 @@ body Crew {
       set turn = turn + 9.0
       clock.ring("turn", 0.05)
       emit redraw()
-    } else if what == "blink" {
-      set blink = not blink
-      clock.ring("blink", 0.5)
-      if naming != "" {
-        emit redraw()
-      }
+    }
+  }
+
+  on tell_mood() {
+    if busy {
+      emit mood("busy")
+    } else if state == "on" or state == "off" {
+      emit mood("fine")
+    } else {
+      emit mood(state)
     }
   }
 
@@ -206,24 +184,18 @@ body Crew {
       set raw = [] of text
       set rest = ""
       set share = 0.0
+      send self.tell_mood()
       tools.run("setup", "sh", ["crew/setup.sh"], "")
       clock.ring("turn", 0.05)
     } else if what == "start" {
       send self.act(["start"])
-    } else if p[0] == "stop" or p[0] == "crash" or p[0] == "freeze" or p[0] == "learn" {
+    } else if p[0] == "stop" or p[0] == "crash" or p[0] == "freeze" {
       // These want a second click.
       if before == what {
         send self.act(p)
       } else {
         set sure = what
       }
-    } else if p[0] == "name" and length(p) == 3 {
-      set naming = after_col(what, 5)
-      set typed = ""
-    } else if what == "keep" {
-      send self.keep_name()
-    } else if what == "leave" {
-      set naming = ""
     }
     emit redraw()
   }
@@ -235,46 +207,6 @@ body Crew {
       add one to words
     }
     tools.run("act", "sh", words, "")
-  }
-
-  on letter(sign: text) {
-    if naming != "" and length(typed) < 40 {
-      set typed = "{typed}{sign}"
-      emit redraw()
-    }
-  }
-
-  on key(name: text) {
-    if naming != "" {
-      if name == "backspace" {
-        set typed = part(typed, 0, max(0, length(typed) - 1))
-      } else if name == "enter" {
-        send self.keep_name()
-      } else if name == "escape" {
-        set naming = ""
-      }
-      emit redraw()
-    }
-  }
-
-  on keep_name() {
-    for t in things {
-      if "{t.kind} {t.key}" == naming {
-        name = t.name
-        if trim(typed) != "" {
-          set name = trim(typed)
-          // Keep the address behind it.
-          address = split(t.name, ", ")
-          for one in address {
-            if length(split(one, ".")) == 4 or starts(one, "port ") {
-              set name = "{trim(typed)}, {one}"
-            }
-          }
-        }
-        send self.act(["know", t.kind, t.key, name])
-      }
-    }
-    set naming = ""
   }
 
   on scroll(amount: real) {
@@ -292,10 +224,8 @@ body Crew {
       canvas.write(voice(look, "Looking"), 24.0, top_ + 14.0, 16.0, look.live)
     } else if state == "none" {
       send self.draw_none(look, top_)
-    } else if page == "moon" {
-      send self.draw_moon(look, top_)
     } else {
-      send self.draw_shield(look, top_)
+      send self.draw_moon(look, top_)
     }
   }
 
@@ -433,150 +363,7 @@ body Crew {
       }
     }
     set y = y + to_real((length(wards) + in_row - 1) / in_row) * 134.0 + 4.0
-    send self.draw_lines(look, log, 24.0, y, w - 48.0, h - y - 16.0, moved)
-  }
-
-  // The end of a log: what went wrong stands out, and so does what is fine again.
-  on draw_lines(look: Look, lines: list of text, x: real, y: real, wide: real, high: real, moved_: real) {
-    canvas.box(x, y, wide, high, look.plate)
-    canvas.box(x, y, 2.0, high, look.main)
-    if length(lines) == 0 {
-      canvas.write("Nothing yet", x + 16.0, y + 14.0, 13.0, look.dim)
-      return
-    }
-    canvas.only(x, y + 4.0, wide, high - 8.0)
-    at = y + high - 12.0 + moved_
-    for behind in 1 to length(lines) {
-      line = lines[length(lines) - behind]
-      // The day is only interesting if it isn't this one.
-      words = part(line, 11, length(line))
-      rest_ = part(words, 10, length(words))
-      rows = rows_of(rest_, 13.0, wide - 100.0)
-      set at = at - to_real(length(rows)) * 18.0 - 3.0
-      if at > y + high {
-        skip
-      }
-      if at < y - 20.0 {
-        stop
-      }
-      color = look.pale
-      if starts(rest_, "WARNING") {
-        set color = look.main
-      } else if starts(rest_, "  ") {
-        // The steps of a rescue.
-        set color = look.dim
-      } else if has(line, "is up") or has(line, "does well") or has(rest_, "n duty") {
-        set color = look.live
-      } else if has(line, "killed") or has(line, "crash") or has(line, "hung") or has(line, "hangs") or has(line, "damaged") or has(line, "is gone") or has(line, "ended") {
-        set color = look.warn
-      }
-      canvas.write(part(words, 0, 8), x + 14.0, at + 1.0, 11.0, look.faint)
-      for i in 0 to length(rows) - 1 {
-        canvas.write(rows[i], x + 80.0, at + to_real(i) * 18.0, 13.0, color)
-      }
-    }
-    canvas.everywhere()
-  }
-
-  // ---- the shield's page ----
-
-  on draw_shield(look: Look, top_: real) {
-    w = canvas.width()
-    h = canvas.height()
-    y = top_
-    strange = 0
-    devices = 0
-    for t in things {
-      if not t.fine {
-        set strange = strange + 1
-      }
-      if t.kind == "device" {
-        set devices = devices + 1
-      }
-    }
-    left_ = began + 86400000 - clock.now()
-    say = "All is normal"
-    ink = look.live
-    below = "It knows {devices} devices"
-    if began == 0 {
-      set say = "Not here yet"
-      set ink = look.warn
-      set below = "Update Doctor Moon on its page to get the shield"
-    } else if strange > 0 {
-      set say = "Look at these"
-      set ink = look.main
-      set below = "Fine is what you know. If you don't, find out what it is"
-    } else if left_ > 0 {
-      set say = "Learning"
-      set ink = look.warn
-      set below = "For {long(left_ / 1000)} more. What it sees until then counts as normal"
-    }
-    canvas.circle(30.0, y + 18.0, 5.0, ink)
-    heavy(voice(look, say), 44.0, y + 7.0, 18.0, ink)
-    canvas.write(shorten(below, 12.0, w - 210.0), 24.0, y + 38.0, 12.0, look.dim)
-    if began > 0 {
-      label = "Learn anew"
-      if sure == "learn" {
-        set label = "Really?"
-      }
-      add button(look, "learn", label, "plain", w - 154.0, y, 130.0, 36.0) to spots
-    }
-    set y = y + 64.0
-    if problem != "" {
-      set y = paragraph(problem, 24.0, y, w - 48.0, 13.0, look.warn) + 6.0
-    }
-
-    // On the left what it knows, the strange things first, and on the right what it said.
-    half = (w - 60.0) * 0.52
-    canvas.only(0.0, y, 28.0 + half, h - y - 12.0)
-    at = y - moved
-    for wanted in [false, true] {
-      for t in things {
-        if t.fine == wanted {
-          high = 50.0
-          if naming == "{t.kind} {t.key}" {
-            set high = 94.0
-          }
-          if at > y - high and at < h {
-            fill = look.plate
-            if not t.fine {
-              set fill = look.wash
-              canvas.box(24.0, at, 3.0, high - 6.0, look.main)
-            }
-            canvas.box(27.0, at, half - 3.0, high - 6.0, fill)
-            room = half - 150.0
-            canvas.write(shorten(t.name, 13.0, room), 40.0, at + 6.0, 13.0, look.pale)
-            canvas.write(shorten("{kind_of(t.kind)}  {t.key}", 11.0, room), 40.0, at + 25.0, 11.0, look.dim)
-            if naming == "{t.kind} {t.key}" {
-              canvas.box(40.0, at + 48.0, half - 190.0, 34.0, look.night)
-              canvas.box(40.0, at + 81.0, half - 190.0, 1.0, look.main)
-              hint = typed
-              color = look.pale
-              if typed == "" {
-                set hint = "A name of yours"
-                set color = look.faint
-              }
-              canvas.write(shorten(hint, 14.0, half - 216.0), 50.0, at + 56.0, 14.0, color)
-              if blink {
-                canvas.box(50.0 + canvas.text_width(typed, 14.0), at + 55.0, 7.0, 19.0, look.main)
-              }
-              add button(look, "keep", "Fine", "strong", half - 142.0, at + 48.0, 78.0, 34.0) to spots
-              add button(look, "leave", "Back", "plain", half - 58.0, at + 48.0, 78.0, 34.0) to spots
-            } else if t.fine {
-              add button(look, "name {t.kind} {t.key}", "Name it", "plain", half - 84.0, at + 7.0, 104.0, 30.0) to spots
-            } else {
-              add button(look, "name {t.kind} {t.key}", "It's fine", "strong", half - 84.0, at + 7.0, 104.0, 30.0) to spots
-            }
-          }
-          set at = at + high
-        }
-      }
-    }
-    if length(things) == 0 {
-      canvas.write("It knows nothing yet", 24.0, y + 8.0, 13.0, look.dim)
-    }
-    canvas.everywhere()
-    send self.draw_lines(look, seen, 40.0 + half, y, w - half - 64.0, h - y - 16.0, 0.0)
+    draw_lines(look, log, 24.0, y, w - 48.0, h - y - 16.0, moved)
   }
 }
 
@@ -591,24 +378,4 @@ fn title_of(name: text) -> text {
     return "Shield"
   }
   return name
-}
-
-fn kind_of(kind: text) -> text {
-  if kind == "door" {
-    return "Program others can connect to"
-  } else if kind == "router" {
-    return "Router"
-  }
-  return "Device"
-}
-
-fn long(seconds: whole) -> text {
-  if seconds < 120 {
-    return "{seconds} s"
-  } else if seconds < 7200 {
-    return "{seconds / 60} min"
-  } else if seconds < 172800 {
-    return "{seconds / 3600} h"
-  }
-  return "{seconds / 86400} days"
 }

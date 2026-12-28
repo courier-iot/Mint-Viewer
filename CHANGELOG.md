@@ -1,5 +1,31 @@
 # Changelog
 
+## v1.2.0
+
+After the update, click Update on the page of Doctor Moon, so that the new shield goes on duty.
+
+### Added
+
+- The shield finds out what your devices are: their name, maker and kind, and why it thinks so. It listens first, and
+  only asks devices that stay quiet
+- A timeline of who was in the network when, over 24 hours or 7 days
+- Watch: a message when a device that you chose comes or goes
+- Devices that are gone can be removed
+- Charts: click a number of a board to see how it went, for one board or for all
+- Buttons for camera boards: light, night, exposure, size, lamp, and saving the picture. They need the newest Camera or
+  Camera test of Stellar Forge on the board
+- The example Camera shows up among the boards
+
+### Removed
+
+- Nothing
+
+### Changed
+
+- The shield looks about once a minute, not every two, and warns with what the new device is
+- The saved log of all boards also has their numbers, the devices, and the log of Doctor Moon
+- A board with another code than ours is left alone for ten minutes, not asked every few seconds
+
 ## v1.1.1
 
 ### Added
