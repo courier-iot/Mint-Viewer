@@ -2,6 +2,7 @@
 // watches from the edge, and programs, boards and devices go around. What is new begins as an asteroid without a
 // task. Everything can get another name, another task and another place. That only changes this map.
 use "look.peri"
+use "traffic.peri"
 dock canvas, clock, files
 
 // Something on the map. Places are in units of space: the sun is about 1 wide, and Doctor Moon is 11 away.
@@ -81,6 +82,13 @@ body Space {
   tying = false
   typing = false
   typed = ""
+  // The computer that the Core runs on: its name, how busy it is, from 0 to 1, and what there is to say about it.
+  computer = ""
+  load_ = 0.0
+  shows = 0.0
+  was_busy = 0
+  was_all = 0
+  health = [] of text
   // The last checkup of Doctor Moon, and when his drones left for it. A deep one takes longer.
   checked = ""
   tour_at = -1000.0
@@ -178,6 +186,27 @@ body Space {
       p = split(line, " ")
       if p[0] == "state" and length(p) == 2 {
         set mood = p[1]
+      } else if p[0] == "pc" and length(p) == 8 {
+        set computer = p[1]
+        busy = to_whole(p[2]) else 0
+        all = to_whole(p[3]) else 0
+        if all > was_all and was_all > 0 {
+          set load_ = to_real(busy - was_busy) / to_real(all - was_all)
+        }
+        set was_busy = busy
+        set was_all = all
+        total = to_real(p[4]) else 1.0
+        free = to_real(p[5]) else 0.0
+        warm = ""
+        degrees = (to_whole(p[6]) else 0) / 1000
+        if degrees > 0 {
+          set warm = ", {degrees} °C"
+        }
+        set health = [
+          "Processor {round(load_ * 100.0)}%{warm}",
+          "Memory {much((total - free) * 1024.0)} of {much(total * 1024.0)}",
+          "{much((to_real(p[7]) else 0.0) * 1024.0)} free on the disk",
+        ]
       } else if p[0] == "ward" and length(p) == 6 {
         i = orb_at(orbs, "ward {p[1]}")
         if i < 0 {
@@ -210,7 +239,20 @@ body Space {
         } else if falls > 1 {
           set times = "Rescued {falls} times today"
         }
-        set orbs[i].facts = ["A program on this computer", up, times]
+        fresh = ["A program on this computer", up, times]
+        if p[1] == "core" and computer != "" {
+          set fresh = ["Runs on {computer}. {up}", times]
+          for one in health {
+            add one to fresh
+          }
+          set orbs[i].facts = fresh
+          skip
+        }
+        // Its numbers come from boards.peri, so they stay.
+        for k in 3 to length(orbs[i].facts) - 1 {
+          add orbs[i].facts[k] to fresh
+        }
+        set orbs[i].facts = fresh
       }
     }
     for line in split(heard, "\n") {
@@ -234,6 +276,20 @@ body Space {
     }
     for line in lines {
       p = split(line, "\t")
+      same = orb_at(orbs, "ward {lower(p[0])}")
+      if same >= 0 {
+        // The shield is a program of ours that shows its numbers like a board. It is there already, so only take those.
+        if orbs[same].here {
+          more = part_of(orbs[same].facts, 3)
+          for k in 3 to length(p) - 1 {
+            if p[k] != "" {
+              add p[k] to more
+            }
+          }
+          set orbs[same].facts = more
+          skip
+        }
+      }
       i = orb_at(orbs, "board {p[0]}")
       if i < 0 {
         set i = length(orbs)
@@ -299,6 +355,11 @@ body Space {
         set orbs[i].state = "strange"
       }
       set orbs[i].facts = ["In your network  ·  {p[1]}", p[5]]
+      if length(p) > 6 {
+        if p[6] != "" {
+          add p[6] to orbs[i].facts
+        }
+      }
     }
   }
 
@@ -551,10 +612,18 @@ body Space {
   on draw(look: Look, top_: real) {
     now = time_now(moving, lag, stopped)
     real_ = now_real()
+    // Not all at once, so that it doesn't jump.
+    set shows = shows + (load_ - shows) * 0.03
     eye = eye_of(yaw, pitch, back)
     set orbs = placed_now(orbs, now, eye)
     canvas.only(0.0, 82.0, canvas.width(), canvas.height() - 82.0)
     draw_stars(look, eye)
+    i_ = orb_at(orbs, "ward core")
+    if i_ >= 0 {
+      if orbs[i_].state == "up" and orbs[i_].role == "sun" and orbs[i_].here {
+        draw_corona(look, orbs[i_], real_, shows)
+      }
+    }
     line = [] of whole
     suns = 0
     shield = -1
@@ -578,7 +647,12 @@ body Space {
             set suns = suns + 1
           }
           if one.role == "shield" {
-            set shield = i
+            if shield < 0 {
+              set shield = i
+            } else {
+              // Another one is a bubble of its own.
+              draw_shield(look, eye, one, real_)
+            }
           }
           add i to line
         }
@@ -620,7 +694,7 @@ body Space {
         }
         set order[best] = 2000000.0
         i = line[best]
-        if i != shield {
+        if orbs[i].role != "shield" {
           draw_patient(look, orbs[i], eye, real_)
         }
       }
@@ -636,6 +710,9 @@ body Space {
       named = orbs[i].role != "" or starts(orbs[i].key, "board ") or orbs[i].state == "strange"
       if named or orbs[i].key == chosen or orbs[i].key == over {
         draw_label(look, orbs[i], orbs[i].key == chosen)
+        if orbs[i].key == "ward core" and computer != "" {
+          middle(shorten(computer, 11.0, 190.0), orbs[i].sx - 100.0, orbs[i].sy + orbs[i].size + 22.0, 200.0, 11.0, look.dim)
+        }
       }
     }
     canvas.everywhere()
@@ -710,6 +787,15 @@ fn first_place(one: Orb, i: whole) -> Orb {
     set orb.high = scatter(one.key, 3) * 0.6 - 0.3
   }
   return orb
+}
+
+// The first few.
+fn part_of(all: list of text, count: whole) -> list of text {
+  out = [] of text
+  for i in 0 to min(count, length(all)) - 1 {
+    add all[i] to out
+  }
+  return out
 }
 
 fn ward_name(name: text) -> text {
@@ -1160,6 +1246,26 @@ fn draw_sun(look: Look, x: real, y: real, r: real, now: real, gone: truth, froze
   canvas.circle(x, y, r, rim)
   canvas.circle(x, y, r * 0.88, hot)
   canvas.glow(x, y, r * 0.95, white)
+}
+
+// The fire around the sun: small and calm while the computer has nothing to do, large and wild when it works hard.
+fn draw_corona(look: Look, one: Orb, now: real, load: real) {
+  r = one.size
+  canvas.glow(one.sx, one.sy, r * (4.6 + load * 4.0), canvas.see_through(look.main, 0.25 + load * 0.45))
+  for i in 0 to 17 {
+    n = to_real(i)
+    a = n * 20.0 + turned(now * (4.0 + load * 14.0))
+    // Each tongue has a beat of its own.
+    beat = 0.5 + 0.5 * sin(turned(now * (50.0 + load * 190.0) + n * 137.0))
+    far = r * (1.08 + (0.12 + load * 1.0) * (0.25 + 0.75 * beat))
+    side = 5.0 + load * 3.0
+    canvas.new_path()
+    canvas.move_to(one.sx + cos(a - side) * r * 0.96, one.sy + sin(a - side) * r * 0.96)
+    canvas.curve_to(one.sx + cos(a) * r * 1.1, one.sy + sin(a) * r * 1.1, one.sx + cos(a + 6.0) * far, one.sy + sin(a + 6.0) * far)
+    canvas.curve_to(one.sx + cos(a + side) * r * 1.12, one.sy + sin(a + side) * r * 1.12, one.sx + cos(a + side) * r * 0.96, one.sy + sin(a + side) * r * 0.96)
+    canvas.close_path()
+    canvas.fill(canvas.see_through(canvas.color(255, 128, 60), 0.45 + 0.35 * beat))
+  }
 }
 
 // A ball that is lit from one side.

@@ -1,5 +1,36 @@
 # Changelog
 
+## v1.5.0
+
+### Added
+
+- How much each device sends and gets, on the page of the shield: next to each device, and on the new part Traffic, with the fastest first.
+  The router says it, so this needs a router with OpenWrt. Mint Viewer makes a key for that which can do nothing but this one question
+- The sun shows the computer that it runs on: its name, how busy the processor is, memory, temperature and room on the disk. The harder
+  it works, the wilder the sun burns
+
+### Removed
+
+- Nothing
+
+### Changed
+
+- Nothing
+
+## v1.4.2
+
+### Added
+
+- Clicking the shield on the page System also shows its numbers
+
+### Removed
+
+- The asteroid called Shield. It was the same shield a second time
+
+### Changed
+
+- If something else gets the task shield, it is a bubble of its own instead of a rock on top of the first one
+
 ## v1.4.1
 
 ### Added

@@ -1,6 +1,7 @@
 // The page of the shield: who is in your network, what they are, who was here when, the programs that others can
 // connect to, and what the shield said. crew.peri asks for all this every 3 seconds and hands it over.
 use "look.peri"
+use "traffic.peri"
 dock canvas, clock
 
 // Something that the shield knows: a device, a program that others can connect to, or a router.
@@ -39,6 +40,13 @@ body Home {
   watched = [] of text
   seen = [] of text
   began = 0
+  // How much each of them sends and gets, how the connection to the router is, and whether it counts for months.
+  flows = [] of Flow
+  link_ = "off"
+  trouble = ""
+  router = ""
+  counts = false
+  copied = false
   // The names of our boards, by their address.
   boards = table of text to text
   // The part of the page we look at, the device that shows more, and how far it is moved.
@@ -57,6 +65,7 @@ body Home {
   blink = true
   emits redraw()
   emits act(values: list of text)
+  emits traffic(what: text)
   // All devices for the solar system, a line for each.
   emits neighbours(lines: list of text)
 
@@ -72,6 +81,19 @@ body Home {
         emit redraw()
       }
     }
+  }
+
+  on linked(state: text, problem: text, address: text, counts_: truth) {
+    set link_ = state
+    set trouble = problem
+    set router = address
+    set counts = counts_
+    emit redraw()
+  }
+
+  on flow(all: list of Flow) {
+    set flows = all
+    emit redraw()
   }
 
   on placed(name: text, address: text) {
@@ -146,7 +168,12 @@ body Home {
           set fine = "strange"
         }
       }
-      add "{d.number}\t{d.address}\t{how}\t{fine}\t{title(d, things)}\t{about(d)}" to lines
+      speed = ""
+      k = flow_at(flows, d.number)
+      if k >= 0 {
+        set speed = "Down {much(flows[k].down)}/s, up {much(flows[k].up)}/s"
+      }
+      add "{d.number}\t{d.address}\t{how}\t{fine}\t{title(d, things)}\t{about(d)}\t{speed}" to lines
     }
     emit neighbours(lines)
     emit redraw()
@@ -159,7 +186,14 @@ body Home {
     before = sure
     set sure = ""
     p = split(what, " ")
-    if p[0] == "tab" {
+    if p[0] == "traffic" {
+      if p[1] != "end" or before == what {
+        emit traffic(p[1])
+        set copied = p[1] == "copy"
+      } else {
+        set sure = what
+      }
+    } else if p[0] == "tab" {
       set tab = p[1]
       set moved = 0.0
       set naming = ""
@@ -314,13 +348,13 @@ body Home {
     set y = y + 62.0
 
     // The parts of this page.
-    names = ["devices", "timeline", "programs", "log"]
-    labels = ["Devices", "Timeline", "Programs", "Log"]
+    names = ["devices", "traffic", "timeline", "programs", "log"]
+    labels = ["Devices", "Traffic", "Timeline", "Programs", "Log"]
     x = 24.0
-    for i in 0 to 3 {
+    for i in 0 to 4 {
       odd = 0
       for t in things {
-        if not t.fine and (i == 0 and t.kind != "door" or i == 2 and t.kind == "door") {
+        if not t.fine and (i == 0 and t.kind != "door" or i == 3 and t.kind == "door") {
           set odd = odd + 1
         }
       }
@@ -346,6 +380,8 @@ body Home {
     set y = y + 42.0
     if tab == "devices" {
       send self.draw_devices(look, y)
+    } else if tab == "traffic" {
+      send self.draw_traffic(look, y)
     } else if tab == "timeline" {
       send self.draw_timeline(look, y)
     } else if tab == "programs" {
@@ -379,6 +415,9 @@ body Home {
       high = 58.0
       if more {
         set high = 170.0
+        if link_ == "on" {
+          set high = 192.0
+        }
       }
       if typing {
         set high = high + 46.0
@@ -409,6 +448,18 @@ body Home {
         }
         canvas.circle(44.0, at + 18.0, 4.5, ink)
         room = w - 330.0
+        speed = flow_at(flows, d.number)
+        if d.address == router {
+          // Through the router goes all of it.
+          set speed = flow_at(flows, "net")
+        }
+        if link_ == "on" and w > 700.0 {
+          set room = room - 130.0
+          if speed >= 0 and d.here {
+            draw_speed(look, w - 392.0, at + 8.0, 12.0, true, flows[speed].down)
+            draw_speed(look, w - 392.0, at + 29.0, 12.0, false, flows[speed].up)
+          }
+        }
         canvas.bold(true)
         canvas.write(shorten(title(d, things), 15.0, room), 58.0, at + 7.0, 15.0, look.pale)
         canvas.bold(false)
@@ -458,6 +509,13 @@ body Home {
             "First seen|{day_of(d.first)}",
             "Last seen|{day_of(d.last)}",
           ]
+          if link_ == "on" {
+            say = "Traffic|The router says nothing about it"
+            if speed >= 0 {
+              set say = "Traffic|{sum_of(flows[speed])}"
+            }
+            add say to rows
+          }
           for i in 0 to length(rows) - 1 {
             p = split(rows[i], "|")
             canvas.write(p[0], 58.0, down + to_real(i) * 21.0, 12.0, look.faint)
@@ -478,6 +536,108 @@ body Home {
     if length(devices) == 0 {
       canvas.write("Nothing yet. It looks about once a minute", 24.0, top_ + 8.0, 13.0, look.dim)
     }
+    canvas.everywhere()
+  }
+
+  // ---- up and down ----
+
+  on draw_traffic(look: Look, top_: real) {
+    w = canvas.width()
+    h = canvas.height()
+    wide = min(800.0, w - 48.0)
+    if link_ != "on" {
+      y = top_ + 6.0
+      if link_ == "asking" {
+        canvas.write("Asking the router", 24.0, y, 14.0, look.live)
+        return
+      }
+      heavy("How much does each device send and get?", 24.0, y, 18.0, look.pale)
+      set y = paragraph("Only your router knows that: this computer sees nothing but its own traffic. If the router runs OpenWrt, Mint Viewer can ask it. For that it makes a key that can do nothing but this one question. It can't change anything in the router, and it doesn't see what somebody does, only how much.", 24.0, y + 32.0, wide, 13.0, look.dim)
+      if trouble != "" {
+        set y = paragraph(trouble, 24.0, y + 8.0, wide, 13.0, look.warn)
+      }
+      if link_ == "off" {
+        add button(look, "traffic setup", "Connect the router", "strong", 24.0, y + 16.0, 220.0, 40.0) to spots
+        return
+      }
+      steps = [
+        "Copy the key with the button below. It is one long line",
+        "Open http://{router} in a browser, and sign in to the router",
+        "Go to System, Administration, SSH-Keys. Paste it into the field, and click Add key",
+        "Come back here, and click Try it",
+      ]
+      set y = y + 14.0
+      for i in 0 to length(steps) - 1 {
+        canvas.write("{i + 1}", 26.0, y, 14.0, look.main)
+        set y = paragraph(steps[i], 50.0, y, wide - 26.0, 13.0, look.pale) + 6.0
+      }
+      add button(look, "traffic copy", copy_label(copied), "strong", 24.0, y + 10.0, 160.0, 38.0) to spots
+      add button(look, "traffic try", "Try it", "strong", 194.0, y + 10.0, 110.0, 38.0) to spots
+      add button(look, "traffic end", replace(end_label(sure), "Disconnect", "Cancel"), "plain", 314.0, y + 10.0, 140.0, 38.0) to spots
+      return
+    }
+    // The whole house.
+    k = flow_at(flows, "net")
+    canvas.write("INTERNET", 24.0, top_ + 4.0, 11.0, look.faint)
+    if k >= 0 {
+      draw_speed(look, 24.0, top_ + 22.0, 20.0, true, flows[k].down)
+      draw_speed(look, 224.0, top_ + 22.0, 20.0, false, flows[k].up)
+    }
+    add button(look, "traffic end", end_label(sure), "plain", w - 164.0, top_ + 8.0, 140.0, 34.0) to spots
+    y = top_ + 62.0
+    if not counts {
+      set y = paragraph("These are those in your Wi-Fi. To see the ones with a cable too, and how much it is in a month, install luci-app-nlbwmon in the router: System, Software.", 24.0, y - 4.0, w - 48.0, 12.0, look.faint) + 6.0
+    }
+    canvas.only(0.0, y, w, h - y - 8.0)
+    at = y - moved
+    // The fastest first.
+    left = [] of whole
+    most = 100000.0
+    for i in 0 to length(devices) - 1 {
+      f = flow_at(flows, devices[i].number)
+      if f >= 0 {
+        add i to left
+        set most = max(most, flows[f].down + flows[f].up)
+      }
+    }
+    done = [] of whole
+    for step_ in 1 to length(left) {
+      best = -1
+      top_speed = -1.0
+      for i in left {
+        f = flows[flow_at(flows, devices[i].number)]
+        // Those that do nothing now are sorted by all that they did.
+        speed = f.down + f.up + to_real(f.all_down + f.all_up) / 1000000000000.0
+        if not has_one(done, i) and speed > top_speed {
+          set best = i
+          set top_speed = speed
+        }
+      }
+      if best >= 0 {
+        add best to done
+        d = devices[best]
+        f = flows[flow_at(flows, d.number)]
+        if at > y - 50.0 and at < h {
+          canvas.box(24.0, at, w - 48.0, 42.0, look.plate)
+          long_ = (w - 48.0) * min(1.0, (f.down + f.up) / most)
+          part_ = 0.0
+          if f.down + f.up > 0.0 {
+            set part_ = f.down / (f.down + f.up)
+          }
+          canvas.box(24.0, at + 39.0, long_ * part_, 3.0, look.live)
+          canvas.box(24.0 + long_ * part_, at + 39.0, long_ * (1.0 - part_), 3.0, look.string)
+          canvas.write(shorten(title(d, things), 13.0, w * 0.28), 36.0, at + 10.0, 13.0, look.pale)
+          draw_speed(look, w * 0.33, at + 10.0, 13.0, true, f.down)
+          draw_speed(look, w * 0.33 + 130.0, at + 10.0, 13.0, false, f.up)
+          canvas.write(shorten(sum_of(f), 12.0, w * 0.67 - 310.0), w * 0.33 + 262.0, at + 11.0, 12.0, look.dim)
+        }
+        set at = at + 48.0
+      }
+    }
+    if length(left) == 0 {
+      canvas.write("The router has not named any of your devices yet", 24.0, y + 8.0, 13.0, look.dim)
+    }
+    set high_ = at + moved - h + 16.0
     canvas.everywhere()
   }
 
@@ -609,6 +769,39 @@ fn thing_at(things: list of Thing, kind: text, key: text) -> whole {
 }
 
 // The name in shield.txt without the address behind it.
+fn end_label(sure: text) -> text {
+  if sure == "traffic end" {
+    return "Really?"
+  }
+  return "Disconnect"
+}
+
+fn copy_label(copied: truth) -> text {
+  if copied {
+    return "Copied"
+  }
+  return "Copy the key"
+}
+
+fn sum_of(f: Flow) -> text {
+  since = "since it joined"
+  if f.number == "net" {
+    set since = "since the router started"
+  } else if f.month {
+    set since = "this month"
+  }
+  return "{much(to_real(f.all_down))} down, {much(to_real(f.all_up))} up {since}"
+}
+
+fn has_one(all: list of whole, n: whole) -> truth {
+  for one in all {
+    if one == n {
+      return true
+    }
+  }
+  return false
+}
+
 fn called(name: text) -> text {
   return split(name, ", ")[0]
 }

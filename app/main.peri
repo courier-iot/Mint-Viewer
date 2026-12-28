@@ -7,6 +7,7 @@ use "boards.peri"
 use "crew.peri"
 use "home.peri"
 use "space.peri"
+use "traffic.peri"
 use "updates.peri"
 
 body App {
@@ -246,6 +247,7 @@ mission {
   home = launch Home
   updates = launch Updates
   space = launch Space
+  traffic = launch Traffic
 
   link near.found -> boards.found
   link near.joined -> boards.met
@@ -264,6 +266,12 @@ mission {
   link crew.looked -> boards.looked
   link crew.looked -> space.looked
   link home.neighbours -> space.neighbours
+  link home.traffic -> traffic.act
+  link traffic.told -> home.linked
+  link traffic.flow -> home.flow
+  link tools.wrote -> traffic.wrote
+  link tools.done -> traffic.ended
+  link clock.rang -> traffic.rang
   link boards.fleet -> space.fleet
   link space.ask_boards -> boards.tell_fleet
   link space.redraw -> app.redraw
@@ -320,4 +328,5 @@ mission {
   send home.begin()
   send updates.begin()
   send space.begin()
+  send traffic.begin()
 }

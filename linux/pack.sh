@@ -24,7 +24,7 @@ Version: $version
 Section: utils
 Priority: optional
 Architecture: amd64
-Depends: curl, iproute2, procps, sed, gawk | mawk, python3
+Depends: curl, iproute2, openssh-client, procps, sed, gawk | mawk, python3
 Recommends: libnotify-bin, xdg-utils
 Installed-Size: $(du -sk "$root" | cut -f1)
 Maintainer: courier-iot <courier-iot@users.noreply.github.com>

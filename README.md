@@ -1,4 +1,4 @@
-# Mint Viewer (v1.4.1)
+# Mint Viewer (v1.5.0)
 
 Your ESP32 boards, Doctor Moon and the shield of your home, in one window on Linux Mint. Made in
 [Perigree](https://github.com/courier-iot/Perigree).
@@ -15,6 +15,8 @@ Your ESP32 boards, Doctor Moon and the shield of your home, in one window on Lin
 - **Shield**: learns for 24 hours what is normal in your network. Then it warns about new devices, a router that isn't
   yours and programs that suddenly let others connect. It only warns, it never blocks anything. It also finds out what
   your devices are, and shows who was there when over the last week
+- **Traffic**: how much each device sends and gets, if your router runs OpenWrt. It is a part of the page of the shield, and says
+  there how to connect the router. The key for that can only ask this one question. You can see it in `crew/traffic.sh`
 
 ## How the shield knows what a device is
 

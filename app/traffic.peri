@@ -1,0 +1,331 @@
+// How much each device sends and gets. The router says it, through crew/traffic.sh.
+use "look.peri"
+dock canvas, clock, tools, files, phone
+
+// The up and down of a device, or of the whole house. All in bytes.
+shape Flow {
+  // The number of the device, or "net" for all that goes to the internet and back.
+  number: text
+  // Each second, now.
+  down: real
+  up: real
+  // Since it joined the Wi-Fi, or this month if the router counts that.
+  all_down: whole
+  all_up: whole
+  month: truth
+  // What the router said last, and when.
+  was_down: whole
+  was_up: whole
+  at: whole
+}
+
+body Traffic {
+  // "off", "setup", "asking" at first, "on", or "trouble"
+  state = "off"
+  problem = ""
+  router = ""
+  line = ""
+  // What came and isn't a whole line yet, what came since the last @, and all that came before the first one.
+  half = ""
+  block = [] of text
+  early = ""
+  flows = [] of Flow
+  counts = false
+  emits told(state: text, problem: text, router: text, counts: truth)
+  emits flow(all: list of Flow)
+
+  on begin() {
+    if files.exists("traffic.txt") {
+      send self.start()
+    }
+  }
+
+  on tell() {
+    emit told(state, problem, router, counts)
+  }
+
+  on act(what: text) {
+    if what == "setup" {
+      set state = "setup"
+      set line = ""
+      tools.run("traffic key", "sh", ["crew/traffic.sh", "key"], "")
+    } else if what == "copy" {
+      phone.copy(line)
+    } else if what == "try" {
+      files.save("traffic.txt", "on") else { }
+      send self.start()
+    } else if what == "end" {
+      files.remove("traffic.txt") else { }
+      set state = "off"
+      set flows = [] of Flow
+      clock.forget("traffic")
+      tools.end("traffic")
+      tools.run("traffic forget", "sh", ["crew/traffic.sh", "forget"], "")
+      emit flow(flows)
+    }
+    send self.tell()
+  }
+
+  on start() {
+    set half = ""
+    set early = ""
+    set block = [] of text
+    if state != "trouble" and state != "on" {
+      set state = "asking"
+    }
+    if router == "" {
+      tools.run("traffic key", "sh", ["crew/traffic.sh", "key"], "")
+    }
+    clock.forget("traffic")
+    tools.open("traffic", "sh", ["crew/traffic.sh", "watch"])
+    send self.tell()
+  }
+
+  on rang(what: text) {
+    if what == "traffic" and state != "off" and state != "setup" {
+      send self.start()
+    }
+  }
+
+  on wrote(name: text, words: text) {
+    if name == "traffic" {
+      all = split("{half}{words}", "\n")
+      for i in 0 to length(all) - 2 {
+        one = trim(all[i])
+        if one == "@" {
+          set block = [] of text
+        } else if one == "." {
+          send self.count(block)
+          set block = [] of text
+        } else {
+          add one to block
+          if state != "on" and length(early) < 2000 {
+            set early = "{early}{one}\n"
+          }
+        }
+      }
+      set half = all[length(all) - 1]
+    }
+  }
+
+  on ended(name: text, result: whole, output: text) {
+    if name == "traffic key" {
+      for one in split(output, "\n") {
+        if starts(one, "router ") {
+          set router = trim(after_col(one, 7))
+        } else if starts(one, "key ") {
+          set line = trim(after_col(one, 4))
+        } else if starts(one, "Problem: ") {
+          set problem = after_col(one, 9)
+        }
+      }
+      send self.tell()
+    } else if name == "traffic" and state != "off" and state != "setup" {
+      if state == "on" and result == 0 {
+        // The half hour is over.
+        clock.ring("traffic", 1.0)
+        return
+      }
+      set state = "trouble"
+      said = "{early}{output}"
+      if has(said, "ermission denied") {
+        set problem = "The router doesn't know the key yet. Put it in as described below"
+      } else if has(said, "HOST IDENTIFICATION HAS CHANGED") {
+        set problem = "The router has another key of its own than before. After a new setup of the router that is normal. Then click Disconnect, and connect again"
+      } else if has(said, "refused") or has(said, "timed out") or has(said, "No route") {
+        set problem = "The router at {router} doesn't answer to SSH. Its page has a switch for that: System, Administration, SSH Access"
+      } else {
+        set problem = "The connection to the router ended. Trying again"
+      }
+      set flows = [] of Flow
+      emit flow(flows)
+      send self.tell()
+      clock.ring("traffic", 20.0)
+    }
+  }
+
+  // A whole answer of the router.
+  on count(lines: list of text) {
+    now = clock.now()
+    number = ""
+    got = 0
+    way_out = ""
+    in_list = false
+    names = [] of text
+    wifi = [] of text
+    for one in lines {
+      p = split(one, " ")
+      if p[0] == "Station" and length(p) > 1 {
+        set number = lower(p[1])
+        set got = 0
+        add number to wifi
+      } else if starts(one, "rx bytes:") and number != "" {
+        // What the router gets is what the device sends.
+        set got = to_whole(trim(after_col(one, 9))) else 0
+      } else if starts(one, "tx bytes:") and number != "" {
+        sent = to_whole(trim(after_col(one, 9))) else 0
+        set flows = with_flow(flows, number, sent, got, false, now)
+        set number = ""
+      } else if p[0] == "route" {
+        for i in 0 to length(p) - 2 {
+          if p[i] == "dev" {
+            set way_out = p[i + 1]
+          }
+        }
+      } else if way_out != "" and starts(one, "{way_out}:") {
+        n = numbers_in(after_col(one, length(way_out) + 1))
+        if length(n) >= 9 {
+          set flows = with_flow(flows, "net", n[0], n[8], false, now)
+        }
+      } else if starts(one, "mac,") {
+        set in_list = true
+        set counts = true
+        set names = split(one, ",")
+      } else if in_list and has(one, ",") {
+        q = split(one, ",")
+        a = 0
+        b = 0
+        for i in 0 to min(length(names), length(q)) - 1 {
+          if names[i] == "rx_bytes" {
+            set a = to_whole(q[i]) else 0
+          } else if names[i] == "tx_bytes" {
+            set b = to_whole(q[i]) else 0
+          }
+        }
+        who = lower(q[0])
+        if holds(wifi, who) {
+          // How fast it is we know better already. This only adds how much it was this month.
+          set flows = with_month(flows, who, a, b)
+        } else {
+          set flows = with_flow(flows, who, a, b, true, now)
+        }
+      }
+    }
+    // Who left the Wi-Fi has no speed any more.
+    for i in 0 to length(flows) - 1 {
+      if now - flows[i].at > 70000 {
+        set flows[i].down = 0.0
+        set flows[i].up = 0.0
+      } else if not flows[i].month and flows[i].number != "net" and now - flows[i].at > 12000 {
+        set flows[i].down = 0.0
+        set flows[i].up = 0.0
+      }
+    }
+    if state != "on" {
+      set state = "on"
+      set problem = ""
+      send self.tell()
+    }
+    emit flow(flows)
+  }
+}
+
+fn flow_at(flows: list of Flow, number: text) -> whole {
+  for i in 0 to length(flows) - 1 {
+    if flows[i].number == number {
+      return i
+    }
+  }
+  return -1
+}
+
+// The speed is what came on top since the last time.
+fn with_flow(flows: list of Flow, number: text, down: whole, up: whole, month: truth, now: whole) -> list of Flow {
+  out = flows
+  i = flow_at(out, number)
+  if i < 0 {
+    add Flow {
+      number = number,
+      down = 0.0,
+      up = 0.0,
+      all_down = down,
+      all_up = up,
+      month = month,
+      was_down = down,
+      was_up = up,
+      at = now,
+    } to out
+    return out
+  }
+  if out[i].at == now {
+    // In two Wi-Fis at the same moment, as when it changes from one to the other.
+    return out
+  }
+  span = to_real(max(1, now - out[i].at)) / 1000.0
+  if down >= out[i].was_down and up >= out[i].was_up and span < 100.0 {
+    set out[i].down = to_real(down - out[i].was_down) / span
+    set out[i].up = to_real(up - out[i].was_up) / span
+  } else {
+    // It joined again, so the router counts from 0.
+    set out[i].down = 0.0
+    set out[i].up = 0.0
+  }
+  if month or not out[i].month {
+    set out[i].all_down = down
+    set out[i].all_up = up
+  }
+  set out[i].was_down = down
+  set out[i].was_up = up
+  set out[i].at = now
+  return out
+}
+
+fn with_month(flows: list of Flow, number: text, down: whole, up: whole) -> list of Flow {
+  out = flows
+  i = flow_at(out, number)
+  if i >= 0 {
+    set out[i].all_down = down
+    set out[i].all_up = up
+    set out[i].month = true
+  }
+  return out
+}
+
+fn numbers_in(words: text) -> list of whole {
+  out = [] of whole
+  for one in split(words, " ") {
+    if one != "" {
+      add to_whole(one) else 0 to out
+    }
+  }
+  return out
+}
+
+// ---- how it looks ----
+
+fn much(bytes: real) -> text {
+  if bytes < 1000.0 {
+    return "{round(bytes)} B"
+  } else if bytes < 1000000.0 {
+    return "{round(bytes / 1000.0)} KB"
+  } else if bytes < 100000000.0 {
+    return "{short_(bytes / 1000000.0)} MB"
+  } else if bytes < 1000000000.0 {
+    return "{round(bytes / 1000000.0)} MB"
+  }
+  return "{short_(bytes / 1000000000.0)} GB"
+}
+
+fn short_(n: real) -> text {
+  tenths = round(n * 10.0)
+  return "{tenths / 10}.{tenths mod 10}"
+}
+
+// An arrow down or up, and how fast.
+fn draw_speed(look: Look, x: real, y: real, size: real, down: truth, speed: real) {
+  ink = look.faint
+  if speed >= 1000.0 {
+    set ink = look.live
+    if not down {
+      set ink = look.string
+    }
+  }
+  m = y + size * 0.68
+  r = size * 0.36
+  if down {
+    canvas.triangle(x, m - r * 0.7, x + r * 2.0, m - r * 0.7, x + r, m + r, ink)
+  } else {
+    canvas.triangle(x, m + r * 0.7, x + r * 2.0, m + r * 0.7, x + r, m - r, ink)
+  }
+  canvas.write("{much(speed)}/s", x + r * 2.0 + 7.0, y, size, ink)
+}
