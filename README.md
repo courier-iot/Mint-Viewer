@@ -1,4 +1,4 @@
-# Mint Viewer (v1.5.0)
+# Mint Viewer (v1.5.1)
 
 Your ESP32 boards, Doctor Moon and the shield of your home, in one window on Linux Mint. Made in
 [Perigree](https://github.com/courier-iot/Perigree).

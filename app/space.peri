@@ -32,6 +32,8 @@ shape Orb {
   // "alone" the same while Doctor Moon was away, "copy" from a sealed copy, "pulse" woken, or "linux".
   saved: real
   kind: text
+  // For a sun: how hard its computer works, from 0 to 1.
+  heat: real
   // Where it is now, in space and on the screen.
   x: real
   y: real
@@ -620,8 +622,9 @@ body Space {
     draw_stars(look, eye)
     i_ = orb_at(orbs, "ward core")
     if i_ >= 0 {
+      set orbs[i_].heat = shows
       if orbs[i_].state == "up" and orbs[i_].role == "sun" and orbs[i_].here {
-        draw_corona(look, orbs[i_], real_, shows)
+        draw_corona(orbs[i_], real_, shows)
       }
     }
     line = [] of whole
@@ -706,12 +709,24 @@ body Space {
       draw_rescue(look, orbs, i, real_)
     }
     draw_drones(look, eye, orbs, line, now, real_, tour_at, deep)
-    for i in line {
-      named = orbs[i].role != "" or starts(orbs[i].key, "board ") or orbs[i].state == "strange"
-      if named or orbs[i].key == chosen or orbs[i].key == over {
-        draw_label(look, orbs[i], orbs[i].key == chosen)
-        if orbs[i].key == "ward core" and computer != "" {
-          middle(shorten(computer, 11.0, 190.0), orbs[i].sx - 100.0, orbs[i].sy + orbs[i].size + 22.0, 200.0, 11.0, look.dim)
+    // Names. The one that we look at, the sun and the shield first; the others make room for those that are there.
+    taken = [] of Spot
+    for pass in 0 to 1 {
+      for i in line {
+        one = orbs[i]
+        named = one.role != "" or starts(one.key, "board ") or one.state == "strange" or one.key == chosen or one.key == over
+        early = one.key == chosen or one.role == "sun" or one.role == "shield"
+        if named and early == (pass == 0) {
+          under = ""
+          if one.key == "ward core" {
+            set under = shorten(computer, 11.0, 190.0)
+          }
+          spot = label_spot(one, under, taken)
+          add spot to taken
+          draw_label(look, one, one.key == chosen, spot.y)
+          if under != "" {
+            outlined(look, under, one.sx - 100.0, spot.y + 15.0, 200.0, 11.0, look.dim)
+          }
         }
       }
     }
@@ -748,6 +763,7 @@ fn new_orb(key: text, own: text) -> Orb {
     falls = 0,
     saved = -1000.0,
     kind = "",
+    heat = 0.0,
     x = 0.0,
     y = 0.0,
     z = 0.0,
@@ -983,6 +999,12 @@ fn placed_now(orbs: list of Orb, now: real, eye: Eye) -> list of Orb {
     set out[i].sy = s[1]
     set out[i].size = max(2.5, s[2] * width_of(out[i]))
     set out[i].deep = s[3]
+    if out[i].role == "shield" {
+      // The top of its line on the screen, wherever we look from.
+      m = seen_from(eye, 0.0, 0.0, 0.0)
+      set out[i].sx = m[0]
+      set out[i].sy = m[1] - m[2] * shield_width(out[i])
+    }
   }
   return out
 }
@@ -1141,7 +1163,7 @@ fn draw_orb(look: Look, one: Orb, eye: Eye, now: real) {
     set flicker = 0.35 + 0.65 * abs(sin(turned(now * 260.0)))
   }
   if one.role == "sun" {
-    draw_sun(look, x, y, r, now, gone, frozen, flicker)
+    draw_sun(look, x, y, r, now, gone, frozen, flicker, one.heat)
     return
   }
   // The light comes from the middle.
@@ -1226,15 +1248,15 @@ fn draw_orb(look: Look, one: Orb, eye: Eye, now: real) {
   }
 }
 
-fn draw_sun(look: Look, x: real, y: real, r: real, now: real, gone: truth, frozen: truth, flicker: real) {
+fn draw_sun(look: Look, x: real, y: real, r: real, now: real, gone: truth, frozen: truth, flicker: real, heat: real) {
   if gone {
     canvas.circle(x, y, r, canvas.color(40, 14, 16))
     canvas.ring(x, y, r, 2.0, look.main)
     return
   }
-  rim = canvas.color(242, 54, 74)
-  hot = canvas.color(255, 150, 66)
-  white = canvas.color(255, 236, 190)
+  rim = heat_color(heat, 0)
+  hot = heat_color(heat, 1)
+  white = heat_color(heat, 2)
   if frozen {
     set rim = canvas.color(126, 112, 120)
     set hot = canvas.color(176, 168, 176)
@@ -1246,12 +1268,40 @@ fn draw_sun(look: Look, x: real, y: real, r: real, now: real, gone: truth, froze
   canvas.circle(x, y, r, rim)
   canvas.circle(x, y, r * 0.88, hot)
   canvas.glow(x, y, r * 0.95, white)
+  if frozen {
+    // A hot one is nearly white too, so this one has a sign.
+    canvas.ring(x, y, r + 5.0, 2.0, canvas.see_through(look.warn, flicker))
+  }
+}
+
+// The colors of a sun, as with real stars: red and calm, then gold, then white, and blue when it is hottest. 'which' is 0
+// for its rim and the light around it, 1 for its surface and 2 for its middle.
+fn heat_color(heat: real, which: whole) -> whole {
+  steps = [] of whole
+  if which == 0 {
+    set steps = [214, 34, 52, 242, 78, 44, 255, 150, 40, 255, 206, 140, 70, 130, 255]
+  } else if which == 2 {
+    set steps = [255, 196, 120, 255, 232, 176, 255, 246, 214, 255, 255, 250, 255, 255, 255]
+  } else {
+    set steps = [240, 92, 44, 255, 144, 58, 255, 200, 84, 255, 236, 196, 176, 210, 255]
+  }
+  at = max(0.0, min(0.9999, heat)) * 4.0
+  n = floor(at)
+  share = at - to_real(n)
+  mixed = [] of whole
+  for k in 0 to 2 {
+    a = to_real(steps[n * 3 + k])
+    b = to_real(steps[n * 3 + 3 + k])
+    add round(a + (b - a) * share) to mixed
+  }
+  return canvas.color(mixed[0], mixed[1], mixed[2])
 }
 
 // The fire around the sun: small and calm while the computer has nothing to do, large and wild when it works hard.
-fn draw_corona(look: Look, one: Orb, now: real, load: real) {
+fn draw_corona(one: Orb, now: real, load: real) {
   r = one.size
-  canvas.glow(one.sx, one.sy, r * (4.6 + load * 4.0), canvas.see_through(look.main, 0.25 + load * 0.45))
+  canvas.glow(one.sx, one.sy, r * (4.6 + load * 4.0), canvas.see_through(heat_color(load, 0), 0.25 + load * 0.45))
+  flame = heat_color(load, 1)
   for i in 0 to 17 {
     n = to_real(i)
     a = n * 20.0 + turned(now * (4.0 + load * 14.0))
@@ -1264,7 +1314,7 @@ fn draw_corona(look: Look, one: Orb, now: real, load: real) {
     canvas.curve_to(one.sx + cos(a) * r * 1.1, one.sy + sin(a) * r * 1.1, one.sx + cos(a + 6.0) * far, one.sy + sin(a + 6.0) * far)
     canvas.curve_to(one.sx + cos(a + side) * r * 1.12, one.sy + sin(a + side) * r * 1.12, one.sx + cos(a + side) * r * 0.96, one.sy + sin(a + side) * r * 0.96)
     canvas.close_path()
-    canvas.fill(canvas.see_through(canvas.color(255, 128, 60), 0.45 + 0.35 * beat))
+    canvas.fill(canvas.see_through(flame, 0.45 + 0.35 * beat))
   }
 }
 
@@ -1332,9 +1382,51 @@ fn lump(x: real, y: real, r: real, key: text, turn: real, color: whole) {
   canvas.fill(color)
 }
 
-fn draw_label(look: Look, one: Orb, chosen: truth) {
+// Where the name goes: below, or a little further down, or above, wherever nothing is written yet.
+fn label_spot(one: Orb, under: text, taken: list of Spot) -> Spot {
+  wide = canvas.text_width(shorten(name_of(one), 12.0, 190.0), 12.0)
+  high = 15.0
+  if under != "" {
+    set wide = max(wide, canvas.text_width(under, 11.0))
+    set high = 29.0
+  }
+  below = one.sy + one.size + 7.0
+  if one.role == "shield" {
+    set below = one.sy - 20.0
+  }
+  spot = Spot { name = "", x = one.sx - wide / 2.0, y = below, wide = wide, high = high }
+  for move in [0.0, 15.0, 30.0, 0.0 - one.size * 2.0 - 29.0, 45.0] {
+    set spot.y = below + move
+    free = true
+    for t in taken {
+      if spot.x < t.x + t.wide + 6.0 and t.x < spot.x + wide + 6.0 and spot.y < t.y + t.high and t.y < spot.y + high {
+        set free = false
+      }
+    }
+    if free {
+      return spot
+    }
+  }
+  set spot.y = below
+  return spot
+}
+
+// Letters with a dark edge, so that they can be read in front of a bright sun as well.
+fn outlined(look: Look, words: text, x: real, y: real, wide: real, size: real, color: whole) {
+  edge = canvas.see_through(look.night, 0.75)
+  for side in [-1.0, 1.0] {
+    middle(words, x + side, y, wide, size, edge)
+    middle(words, x, y + side, wide, size, edge)
+  }
+  middle(words, x, y, wide, size, color)
+}
+
+fn draw_label(look: Look, one: Orb, chosen: truth, y: real) {
   words = shorten(name_of(one), 12.0, 190.0)
   ink = look.dim
+  if one.role == "sun" {
+    set ink = look.pale
+  }
   if one.state == "gone" or one.state == "strange" {
     set ink = look.main
   } else if one.state == "frozen" {
@@ -1344,10 +1436,10 @@ fn draw_label(look: Look, one: Orb, chosen: truth) {
     set ink = look.live
   }
   if one.role == "shield" {
-    middle(words, one.sx - 100.0, one.sy - 20.0, 200.0, 12.0, ink)
+    outlined(look, words, one.sx - 100.0, y, 200.0, 12.0, ink)
     return
   }
-  middle(words, one.sx - 100.0, one.sy + one.size + 7.0, 200.0, 12.0, ink)
+  outlined(look, words, one.sx - 100.0, y, 200.0, 12.0, ink)
   if chosen {
     // The corners of a frame.
     r = one.size + 9.0

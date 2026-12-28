@@ -1,5 +1,22 @@
 # Changelog
 
+## v1.5.1
+
+### Added
+
+- The sun changes its color with the work of the computer, as real stars do with their heat: red, orange, gold, white, and blue when it
+  is hottest
+
+### Removed
+
+- Nothing
+
+### Changed
+
+- Names on the page System make room for each other
+- The name of the shield is always above its line
+- A frozen sun has an amber ring, so that it doesn't look like a hot one
+
 ## v1.5.0
 
 ### Added
