@@ -7,6 +7,7 @@
 //   moon/<program>.1, .2 a sealed copy of each, twice
 //   moon/<memory>.last   what a program remembers, as it was a minute ago or less
 //   moon/<memory>.good   the same, from a start that went well
+//   moon/alive           changes every few seconds, so that others see that this guardian isn't frozen
 //   new/<program>        put a new version here. It gets tried, and only stays if it does well
 //   moon.log             what happened
 
@@ -18,6 +19,12 @@ shape Ward {
   memory: list of text
   // Only its file is looked after; somebody else starts it.
   asleep: truth
+  // The file "alive" of a guardian that somebody else starts, or "". What stood in it, and when that changed last.
+  pulse: text
+  beat: text
+  beaten: whole
+  // When we tried to wake it, or 0.
+  woken: whole
   // "well", "new" while a new version is tried, "waits" for its next start, "ends" because we want
   // that, or "leaves" to make room for a new version
   state: text
@@ -76,6 +83,13 @@ body Guardian {
     send self.note("I am on duty, and look after {join(names, ", ")}")
     if not blind {
       send self.remember_programs()
+    }
+    for one in wards {
+      if one.pulse != "" and files.exists("{me}/{one.name}.ended") {
+        // The one of us that ended it was started again together with it.
+        files.remove("{me}/{one.name}.ended") else { }
+        send self.note("{one.name} is up again. It hung, so I ended it, and Linux started all of us again")
+      }
     }
     send self.start_all()
     clock.ring("round", 1.0)
@@ -322,6 +336,16 @@ body Guardian {
       // If we stood still ourselves, or the computer slept, nothing can be said about the others yet.
       if now - last_round < 6000 {
         send self.listen()
+        send self.feel_pulses()
+      } else {
+        for i in 0 to length(wards) - 1 {
+          if wards[i].beaten > 0 {
+            set wards[i].beaten = now
+          }
+        }
+      }
+      if round mod 3 == 0 {
+        files.save("{me}/alive", "{now}") else { }
       }
       set last_round = now
       if round mod 3 == 0 {
@@ -359,6 +383,46 @@ body Guardian {
         send self.see_how(i)
       }
     }
+  }
+
+  // A guardian that somebody else starts, such as the Core. If it hangs, Linux doesn't notice, but we do. First we
+  // try to wake it, because then nobody has to start again. If that doesn't help within 20 seconds, we end it. Then
+  // Linux starts it again, and it starts us.
+  on feel_pulses() {
+    now = clock.now()
+    for i in 0 to length(wards) - 1 {
+      one = wards[i]
+      if one.pulse == "" {
+        skip
+      }
+      beat = files.read(one.pulse) else ""
+      if beat != one.beat {
+        // What we find first may be old. It counts from the first change on.
+        if one.beat != "" {
+          set wards[i].beaten = now
+        }
+        set wards[i].beat = beat
+        if one.woken > 0 {
+          set wards[i].woken = 0
+          send self.note("{one.name} is up again. It was frozen, and I woke it. It was away for {how_long(now - one.beaten)}")
+        }
+      } else if one.beaten > 0 and one.woken == 0 and now - one.beaten > 20000 {
+        set wards[i].woken = now
+        send self.note("{one.name} gave no sign of life for 20 seconds, so it hangs. I try to wake it")
+        send self.signal(one.name, "CONT")
+      } else if one.woken > 0 and now - one.woken > 20000 {
+        set wards[i].woken = now
+        send self.note("{one.name} doesn't wake up. I end it, so that Linux starts it again")
+        files.save("{me}/{one.name}.ended", "") else { }
+        send self.signal(one.name, "KILL")
+      }
+    }
+  }
+
+  // Only to the program of that name in our own folder.
+  on signal(name: text, which: text) {
+    look = "for id in $(pgrep -x -u \"$(id -u)\" \"$1\"); do [ \"$(readlink /proc/$id/exe | sed 's/ (deleted)$//')\" = \"$(pwd -P)/$1\" ] && kill -$2 $id; done"
+    tools.run("signal", "sh", ["-c", look, "sh", name, which], "")
   }
 
   on see_how(i: whole) {
@@ -684,6 +748,10 @@ fn ward(name: text, memory: list of text, asleep: truth) -> Ward {
     name = name,
     memory = memory,
     asleep = asleep,
+    pulse = "",
+    beat = "",
+    beaten = 0,
+    woken = 0,
     state = "waits",
     since = 0,
     falls = 0,

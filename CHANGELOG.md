@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.2.3
+
+### Added
+
+- Doctor Moon notices if the Core freezes. After 20 seconds without a sign of life it wakes the Core, and nothing has to start again.
+  If that doesn't help, it ends the Core, and Linux starts all of them again
+
+### Removed
+
+- Nothing
+
+### Changed
+
+- Rescues of a frozen Core count on its card, under "Rescued today"
+
 ## v1.2.2
 
 ### Added

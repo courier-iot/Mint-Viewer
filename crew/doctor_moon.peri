@@ -33,7 +33,10 @@ mission {
   if length(wards) == 0 {
     screen.show("There is no file wards.txt here, or nothing in it. It needs a line for each program, like: house_server house.txt")
   }
-  add ward("core", [] of text, true) to wards
+  // The Core looks after us, and we look after the Core.
+  core = ward("core", [] of text, true)
+  set core.pulse = "core_keeps/alive"
+  add core to wards
   guardian = launch Guardian
   link clock.rang -> guardian.rang
   link tools.done -> guardian.ended
