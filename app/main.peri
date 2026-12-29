@@ -274,6 +274,8 @@ mission {
   link clock.rang -> traffic.rang
   link boards.fleet -> space.fleet
   link space.ask_boards -> boards.tell_fleet
+  link space.refresh -> boards.refresh
+  link space.refresh -> crew.refresh
   link space.redraw -> app.redraw
   link space.open_page -> app.open_page
   link clock.rang -> space.rang

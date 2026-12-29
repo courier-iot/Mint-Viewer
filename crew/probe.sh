@@ -37,7 +37,7 @@ for name in core doctor_moon $(sed -n 's/^\([A-Za-z0-9_-][A-Za-z0-9_-]*\).*/\1/p
       esac
     fi
   done
-  falls=$(cat moon.log core_keeps.log 2>/dev/null | grep -c "^$today .*  $name is up again")
+  falls=$(cat moon.log core_keeps.log drones.log 2>/dev/null | grep -c "^$today .*  $name is up again")
   fresh=same
   if [ -e "$crew/$name" ] && ! cmp -s "$crew/$name" "$name"; then
     fresh=older
@@ -48,15 +48,16 @@ done
 for name in ears.py makers.txt start.sh; do
   [ -e "$name" ] && [ -e "$crew/$name" ] && ! cmp -s "$crew/$name" "$name" && echo "missing $name"
 done
-for name in doctor_moon house_server shield ears.py makers.txt start.sh; do
+for name in doctor_moon house_server shield drones ears.py makers.txt start.sh; do
   [ -e "$name" ] || echo "missing $name"
 done
 [ -f shield.txt ] && sed 's/^/know /' shield.txt
 [ -f devices.txt ] && sed 's/^/dev /' devices.txt
 [ -f visits.txt ] && tail -n 3000 visits.txt | sed 's/^/visit /'
+[ -f boards.txt ] && sed 's/^/drone /' boards.txt
 [ -f watch.txt ] && sed 's/^/watch /' watch.txt
 [ -f shield.log ] && tail -n 200 shield.log | sed 's/^/seen /'
-for log in moon.log core_keeps.log; do
+for log in moon.log core_keeps.log drones.log; do
   [ -f "$log" ] && tail -n 150 "$log"
 done | sort -s -k1,2 | tail -n 200 | sed 's/^/log /'
 echo end

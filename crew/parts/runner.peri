@@ -3,7 +3,7 @@
 //
 // Before a start it asks the doctor of that program, who has a look at it and answers with "go". If he is away or doesn't
 // answer, it starts the program without him, because running comes first.
-use "words.peri"
+use "notes.peri"
 dock clock, files, tools
 
 shape Runs {

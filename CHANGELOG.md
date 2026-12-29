@@ -1,5 +1,39 @@
 # Changelog
 
+## v1.6.1
+
+### Added
+
+- Nothing
+
+### Removed
+
+- Nothing
+
+### Changed
+
+- Looking at the night pictures no longer ends the viewer with "too many files are in use already". It unpacked both pictures again each time
+  the page was drawn and never let go of them, which also took more and more memory
+- If a night picture is missing or damaged, the page says so instead of ending the viewer
+
+## v1.6.0
+
+### Added
+
+- Doctor Moon looks after the boards as well. His drones, a program of their own that the Core runs, visit each board every few minutes and
+  look whether its program is whole. They keep a sealed copy of a program that has done well for 10 minutes, and bring it back over the Wi-Fi if it
+  got damaged or if the board had to go back to an older one. This needs programs made with Perigree v0.62.5 or later
+- On the page System the drones fly to the boards when they really visit them
+- The button Refresh on the page System looks at everything again and takes away boards that are gone
+
+### Removed
+
+- Nothing
+
+### Changed
+
+- The first update to this version stops all programs for a few seconds, because there is one more
+
 ## v1.5.1
 
 ### Added

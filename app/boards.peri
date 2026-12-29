@@ -77,6 +77,9 @@ body Boards {
   moved = 0.0
   sure = false
   spots = [] of Spot
+  // The two night pictures that are unpacked right now, and which ones they are.
+  unpacked = [] of whole
+  unpacked_of = ""
   // The number that we see a chart of, or "", and how many hours of it.
   chart = ""
   span_ = 1
@@ -669,6 +672,14 @@ body Boards {
     emit fleet(out)
   }
 
+  // Look for all of them anew, and join them again.
+  on refresh() {
+    set warning = ""
+    near.search()
+    send self.join_all()
+    emit redraw()
+  }
+
   on begin() {
     near.family(family)
     near.search()
@@ -884,12 +895,25 @@ body Boards {
         if board.pair >= 0 and board.pair < length(board.pairs) {
           // Two in the place of one, a little smaller.
           stamp = board.pairs[board.pair]
+          // Unpack them once, not each time we draw: they take a lot of memory.
+          pair_file = "{pairs_of(board.name)}/{stamp}"
+          if unpacked_of != pair_file {
+            for one in unpacked {
+              canvas.forget(one)
+            }
+            set unpacked = [
+              canvas.open("{pair_file} night.jpg") else 0,
+              canvas.open("{pair_file} flash.jpg") else 0,
+            ]
+            set unpacked_of = pair_file
+          }
           for i in 0 to 1 {
-            kind = ["night", "flash"][i]
-            one = canvas.open("{pairs_of(board.name)}/{stamp} {kind}.jpg")
+            one = unpacked[i]
             x = left + to_real(i) * (half + 8.0)
             if canvas.picture_width(one) > 0 {
               canvas.picture(one, x, y + 4.0, half, half * to_real(canvas.picture_height(one)) / to_real(canvas.picture_width(one)))
+            } else {
+              canvas.write("This picture can't be opened", x, y + 14.0, 13.0, look.dim)
             }
             canvas.write(["Night mode only", "With the flash"][i], x, y + 10.0 + half * 0.75, 12.0, look.dim)
           }

@@ -10,7 +10,7 @@ mkdir -p "$opt/crew" "$root/DEBIAN" "$root/usr/share/applications" "$root/usr/sh
   "$root/usr/share/doc/mint-viewer" "$root/usr/bin" "$to"
 cp version.txt pack/version.txt
 "$perigree" build --for linux app/main.peri --with pack --name "Mint Viewer" -o "$opt/viewer"
-for one in core doctor_moon house_server shield; do
+for one in core doctor_moon house_server shield drones; do
   "$perigree" build --for linux "crew/$one.peri" -o "$opt/crew/$one"
 done
 cp crew/*.sh crew/ears.py crew/makers.txt "$opt/crew/"; cp linux/mint-viewer "$opt/"

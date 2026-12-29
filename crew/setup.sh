@@ -1,11 +1,11 @@
 #!/bin/sh
-# Puts Doctor Moon, the Core, the backup controller of the house and the shield into ~/doctor-moon and has
+# Puts Doctor Moon, the Core, the backup controller of the house, the shield and the drones into ~/doctor-moon and has
 # Linux start them with the computer. If they are there already, it brings them up to date, and what they
 # know stays. Lines that begin with "step" say how far it is, from 0 to 100.
 crew=$(cd "$(dirname "$0")" && pwd)
 to="$HOME/doctor-moon"
 unit="$HOME/.config/systemd/user/doctor-moon.service"
-all="core doctor_moon house_server shield"
+all="core doctor_moon house_server shield drones"
 say() { echo "step $1 $2"; }
 fail() { echo "Problem: $1"; exit 1; }
 put() { cp "$crew/$1" "$to/$1.part" && chmod +x "$to/$1.part" && mv "$to/$1.part" "$to/$1"; }
@@ -15,10 +15,10 @@ command -v systemctl >/dev/null || fail "this Linux has no systemd, which has to
 mkdir -p "$to" "$(dirname "$unit")" || fail "I can't make the folder $to"
 
 on=no
-# Before v1.3.0 Doctor Moon started the programs himself, and now the Core does. The two kinds can't work together, so then
-# all of them change at once instead of one after the other.
-if [ -e "$to/core" ] && [ "$(cat "$to/layout" 2>/dev/null)" != 2 ]; then
-  say 5 "From now on the Core runs everything. Stopping for a moment to change that"
+# The Core reads only once which programs there are. When that changes, or who starts them (before v1.3.0 it was Doctor Moon),
+# all of them change at once instead of one after the other. v1.6.0 brought the drones.
+if [ -e "$to/core" ] && [ "$(cat "$to/layout" 2>/dev/null)" != 3 ]; then
+  say 5 "There are more programs than before. Stopping for a moment to add them"
   systemctl --user stop doctor-moon 2>/dev/null
 fi
 [ "$(systemctl --user is-active doctor-moon 2>/dev/null)" = active ] && on=yes
@@ -34,7 +34,7 @@ if [ "$on" = no ]; then
   done
   rm -rf "$to/spare"
   rm -f "$to/moon/list.1" "$to/moon/list.2" "$to/core_keeps/list.1" "$to/core_keeps/list.2"
-  echo 2 > "$to/layout"
+  echo 3 > "$to/layout"
 else
   for one in $all; do
     [ -e "$to/$one" ] || { say 5 "Adding $one"; put "$one"; }
@@ -44,8 +44,9 @@ fi
 for one in ears.py makers.txt start.sh; do
   cmp -s "$crew/$one" "$to/$one" || put "$one" || fail "$one can't be written"
 done
-[ -f "$to/wards.txt" ] || printf 'house_server house.txt\nshield shield.txt\n' > "$to/wards.txt"
+[ -f "$to/wards.txt" ] || printf 'house_server house.txt\nshield shield.txt\ndrones boards.txt\n' > "$to/wards.txt"
 grep -q '^shield' "$to/wards.txt" || printf '\nshield shield.txt\n' >> "$to/wards.txt"
+grep -q '^drones' "$to/wards.txt" || printf '\ndrones boards.txt\n' >> "$to/wards.txt"
 cat > "$unit.part" <<'UNIT'
 [Unit]
 Description=Doctor Moon

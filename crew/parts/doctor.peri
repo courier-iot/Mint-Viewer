@@ -14,7 +14,7 @@
 //   moon/checked         when the last checkup was
 //   new/<program>        put a new version here. It gets tried, and only stays if it does well
 //   moon.log             what happened
-use "words.peri"
+use "notes.peri"
 dock clock, files, tools, vault
 
 shape Ward {

@@ -28,6 +28,9 @@ shape Orb {
   facts: list of text
   address: text
   falls: whole
+  // For a board: when a drone was there last, in seconds of the map, and how that is in the notes of the drones.
+  visit: real
+  stamp: text
   // When we saw its last rescue, in seconds, or a long time ago, and what kind it was: "" none, "spark" only a new start,
   // "alone" the same while Doctor Moon was away, "copy" from a sealed copy, "pulse" woken, or "linux".
   saved: real
@@ -97,9 +100,16 @@ body Space {
   deep = false
   mood = "none"
   first = true
+  // Boards that were gone when we refreshed. They stay away until they are back.
+  dropped = [] of text
+  refreshed = -1000.0
+  // Whether the program of the drones runs, and what they know: a line for each board.
+  flying = true
+  notes = [] of text
   spots = [] of Spot
   emits redraw()
   emits ask_boards()
+  emits refresh()
   emits open_page(name: text)
 
   on begin() {
@@ -184,6 +194,7 @@ body Space {
       }
     }
     set mood = "none"
+    set notes = [] of text
     for line in split(heard, "\n") {
       p = split(line, " ")
       if p[0] == "state" and length(p) == 2 {
@@ -209,6 +220,10 @@ body Space {
           "Memory {much((total - free) * 1024.0)} of {much(total * 1024.0)}",
           "{much((to_real(p[7]) else 0.0) * 1024.0)} free on the disk",
         ]
+      } else if starts(line, "ward drones ") {
+        // They are no body of their own on the map. We see them fly.
+        set flying = length(p) == 6 and p[2] == "up" and mood != "off"
+        skip
       } else if p[0] == "ward" and length(p) == 6 {
         i = orb_at(orbs, "ward {p[1]}")
         if i < 0 {
@@ -258,6 +273,9 @@ body Space {
       }
     }
     for line in split(heard, "\n") {
+      if starts(line, "drone ") {
+        add after_col(line, 6) to notes
+      }
       if starts(line, "checked ") and line != checked {
         if checked != "" and shown {
           set tour_at = now_real()
@@ -266,7 +284,32 @@ body Space {
         set checked = line
       }
     }
+    send self.visits(first)
     set first = false
+  }
+
+  // What the drones know about each board, and where they have been since the last time.
+  on visits(quiet: truth) {
+    for line in notes {
+      p = split(line, "\t")
+      if length(p) >= 10 {
+        i = orb_at(orbs, "board {p[0]}")
+        if i >= 0 {
+          if orbs[i].stamp != p[8] {
+            if orbs[i].stamp != "" and shown {
+              set orbs[i].visit = now_real()
+            }
+            set orbs[i].stamp = p[8]
+          }
+          times = to_whole(p[5]) else 0
+          if times > orbs[i].falls and not quiet {
+            set orbs[i].saved = now_real()
+          }
+          set orbs[i].kind = "copy"
+          set orbs[i].falls = times
+        }
+      }
+    }
   }
 
   // From boards.peri, a line for each board: name, "here" or "gone", address, and what it says about itself.
@@ -292,6 +335,18 @@ body Space {
           skip
         }
       }
+      if holds(dropped, p[0]) {
+        if p[1] != "here" {
+          skip
+        }
+        kept = [] of text
+        for one in dropped {
+          if one != p[0] {
+            add one to kept
+          }
+        }
+        set dropped = kept
+      }
       i = orb_at(orbs, "board {p[0]}")
       if i < 0 {
         set i = length(orbs)
@@ -308,6 +363,10 @@ body Space {
         set orbs[i].state = "gone"
       }
       facts = ["A board of yours  ·  {p[2]}"]
+      care = care_of(notes, p[0])
+      if care != "" {
+        add care to facts
+      }
       for k in 3 to length(p) - 1 {
         if p[k] != "" {
           add p[k] to facts
@@ -501,7 +560,9 @@ body Space {
   on act(what: text) {
     i = orb_at(orbs, chosen)
     now = time_now(moving, lag, stopped)
-    if what == "devices" {
+    if what == "refresh" {
+      send self.start_anew()
+    } else if what == "devices" {
       set devices = not devices
     } else if what == "hidden" {
       set all_ = not all_
@@ -572,6 +633,28 @@ body Space {
       }
     }
     send self.keep()
+  }
+
+  // Look at all of it again. What has no place of its own on the map and isn't there now goes away.
+  on start_anew() {
+    fresh = [] of Orb
+    set dropped = [] of text
+    for one in orbs {
+      placed = one.role != "" or one.name != ""
+      if starts(one.key, "ward ") {
+        set placed = true
+      }
+      if not placed and starts(one.key, "board ") and one.state == "gone" {
+        add after_col(one.key, 6) to dropped
+      } else if placed or one.here and one.state != "gone" {
+        add one to fresh
+      }
+    }
+    set orbs = fresh
+    set chosen = ""
+    set refreshed = now_real()
+    emit refresh()
+    emit ask_boards()
   }
 
   on name_it() {
@@ -708,7 +791,7 @@ body Space {
     for i in line {
       draw_rescue(look, orbs, i, real_)
     }
-    draw_drones(look, eye, orbs, line, now, real_, tour_at, deep)
+    draw_drones(look, eye, orbs, line, now, real_, tour_at, deep, flying)
     // Names. The one that we look at, the sun and the shield first; the others make room for those that are there.
     taken = [] of Spot
     for pass in 0 to 1 {
@@ -731,7 +814,7 @@ body Space {
       }
     }
     canvas.everywhere()
-    set spots = draw_bar(look, devices, moving, all_, away, loose, length(line), mood)
+    set spots = draw_bar(look, devices, moving, all_, away, loose, length(line), mood, real_ - refreshed < 3.0)
     i = orb_at(orbs, chosen)
     if i >= 0 {
       if orbs[i].here {
@@ -761,6 +844,8 @@ fn new_orb(key: text, own: text) -> Orb {
     facts = [] of text,
     address = "",
     falls = 0,
+    visit = -1000.0,
+    stamp = "",
     saved = -1000.0,
     kind = "",
     heat = 0.0,
@@ -803,6 +888,28 @@ fn first_place(one: Orb, i: whole) -> Orb {
     set orb.high = scatter(one.key, 3) * 0.6 - 0.3
   }
   return orb
+}
+
+// What Doctor Moon's drones say about a board, or "".
+fn care_of(notes: list of text, name: text) -> text {
+  for line in notes {
+    p = split(line, "\t")
+    if length(p) >= 10 {
+      if p[0] == name {
+        if p[9] == "old" {
+          return "Its program is too old for the drones"
+        } else if p[9] == "stuck" {
+          return "The drones can't help it. See the log"
+        } else if p[9] == "ill" {
+          return "The drones bring its program back"
+        } else if p[2] != "" {
+          return "Doctor Moon has a copy of its program"
+        }
+        return "The drones watch its new program"
+      }
+    }
+  }
+  return ""
 }
 
 // The first few.
@@ -1453,7 +1560,7 @@ fn draw_label(look: Look, one: Orb, chosen: truth, y: real) {
 }
 
 // What can be done with all of it, at the bottom.
-fn draw_bar(look: Look, devices: truth, moving: truth, all_: truth, away: whole, loose: whole, count: whole, mood: text) -> list of Spot {
+fn draw_bar(look: Look, devices: truth, moving: truth, all_: truth, away: whole, loose: whole, count: whole, mood: text, busy: truth) -> list of Spot {
   out = [] of Spot
   w = canvas.width()
   y = canvas.height() - 50.0
@@ -1467,20 +1574,23 @@ fn draw_bar(look: Look, devices: truth, moving: truth, all_: truth, away: whole,
   } else if count > 0 {
     canvas.write("Everything has its task", 24.0, 94.0, 13.0, look.live)
   }
-  names = ["motion", "devices", "view", "hidden"]
-  labels = ["Stop time", "Hide devices", "Reset view", "Show hidden {away}"]
+  names = ["motion", "refresh", "devices", "view", "hidden"]
+  labels = ["Stop time", "Refresh", "Hide devices", "Reset view", "Show hidden {away}"]
+  if busy {
+    set labels[1] = "Looking"
+  }
   if not moving {
     set labels[0] = "Go on"
   }
   if not devices {
-    set labels[1] = "Show devices"
+    set labels[2] = "Show devices"
   }
   if all_ {
-    set labels[3] = "Hide hidden"
+    set labels[4] = "Hide hidden"
   }
   x = 24.0
-  for i in 0 to 3 {
-    if i < 3 or away > 0 {
+  for i in 0 to 4 {
+    if i < 4 or away > 0 {
       how = "plain"
       if i == 0 and not moving {
         set how = "strong"
@@ -1664,7 +1774,7 @@ fn awake_at(kind: text) -> real {
 fn busy_now(orbs: list of Orb, tour_at: real) -> truth {
   now = now_real()
   for one in orbs {
-    if now - one.saved < 10.0 {
+    if now - one.saved < 10.0 or now - one.visit < 9.0 {
       return true
     }
   }
@@ -1900,13 +2010,44 @@ fn draw_beat(look: Look, fx: real, fy: real, x: real, y: real, since: real, flat
 // ---- the drones ----
 
 // They stay around Doctor Moon, and fly to the programs when he really has a look at them: every 30 seconds.
-fn draw_drones(look: Look, eye: Eye, orbs: list of Orb, line: list of whole, now: real, real_: real, tour_at: real, deep: truth) {
+fn draw_drones(look: Look, eye: Eye, orbs: list of Orb, line: list of whole, now: real, real_: real, tour_at: real, deep: truth, flying: truth) {
   moon = with_task(orbs, "guardian")
   if moon < 0 {
     return
   }
   if orbs[moon].state == "gone" {
     return
+  }
+  if not flying {
+    // Their program is down, so they hang around without power.
+    for n in 0 to 2 {
+      a = to_real(n) * 120.0
+      s = seen_from(eye, orbs[moon].x + cos(a), orbs[moon].y - 0.3, orbs[moon].z + sin(a))
+      draw_drone(look, s[0], s[1], max(2.2, s[2] * 0.075), true, real_)
+    }
+    return
+  }
+  // One for each board that they visited just now.
+  for i in line {
+    since = real_ - orbs[i].visit
+    if starts(orbs[i].key, "board ") and since >= 0.0 and since < 9.0 {
+      out = 1.0
+      if since < 3.0 {
+        set out = since / 3.0
+      } else if since > 6.0 {
+        set out = (9.0 - since) / 3.0
+      }
+      set out = out * out * (3.0 - 2.0 * out)
+      b = turned(since * 120.0)
+      hx = orbs[moon].x + (orbs[i].x + cos(b) * 0.55 - orbs[moon].x) * out
+      hy = orbs[moon].y + (orbs[i].y + 0.15 - orbs[moon].y) * out
+      hz = orbs[moon].z + (orbs[i].z + sin(b) * 0.55 - orbs[moon].z) * out
+      s = seen_from(eye, hx, hy, hz)
+      if since > 3.0 and since < 6.0 {
+        canvas.line(s[0], s[1], orbs[i].sx, orbs[i].sy, 1.0, canvas.see_through(look.live, 0.5))
+      }
+      draw_drone(look, s[0], s[1], max(2.2, s[2] * 0.075), false, real_)
+    }
   }
   // Those that he looks after.
   sick = [] of whole
