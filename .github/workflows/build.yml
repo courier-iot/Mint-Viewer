@@ -33,7 +33,7 @@ jobs:
       - name: Check everything
         run: |
           bin/perigree check app/main.peri
-          for one in core doctor_moon house_server shield drones; do bin/perigree check "crew/$one.peri"; done
+          for one in core doctor_moon house_server shield drones recorder; do bin/perigree check "crew/$one.peri"; done
           for one in crew/*.sh linux/mint-viewer; do sh -n "$one"; done
           python3 -m py_compile crew/ears.py && rm -rf crew/__pycache__
       - name: Make the package

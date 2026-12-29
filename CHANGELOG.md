@@ -1,5 +1,25 @@
 # Changelog
 
+## v1.7.0
+
+### Added
+
+- The Recorder, a program of its own that the Core runs. It writes down what the boards say and how their numbers go, also while this window
+  is closed. When you open it, the logs and charts have no gap
+- Boards that were heard in the last 24 hours show up with their logs even if they are away right now
+
+### Removed
+
+- Nothing
+
+### Changed
+
+- The window only writes logs and numbers itself while no Recorder runs. What it wrote before stays and is shown together with the rest
+- Up to 12,000 lines of each board are there after a start, instead of 1,500
+- The first update to this version stops all programs for a few seconds, because there is one more
+
+The night pictures still need the window to be open.
+
 ## v1.6.1
 
 ### Added

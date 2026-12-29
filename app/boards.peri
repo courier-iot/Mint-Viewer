@@ -68,6 +68,8 @@ keep_for = 86400000
 body Boards {
   code = "STAR-2077"
   boards = [] of Board
+  // Whether the Recorder writes everything down, so that we needn't.
+  recorded = false
   // The one we look at, or -1 for all next to each other.
   chosen = -1
   warning = ""
@@ -431,7 +433,9 @@ body Boards {
       remove boards[at].tracks[which].at[0]
       remove boards[at].tracks[which].value[0]
     }
-    files.append(numbers_of(boards[at].name), "{now} {n} {label}\n") else { }
+    if not recorded {
+      files.append(numbers_of(boards[at].name), "{now} {n} {label}\n") else { }
+    }
   }
 
   // Ask a Camera for pictures, but only while someone looks, because it gets hot. Two on their way, so that it
@@ -555,8 +559,10 @@ body Boards {
       }
     }
     add line to boards[which].lines
-    files.append(file_of(boards[which].name), "{line.run} {line.number} {line.at} {line.words}\n") else problem {
-      set warning = problem
+    if not recorded {
+      files.append(file_of(boards[which].name), "{line.run} {line.number} {line.at} {line.words}\n") else problem {
+        set warning = problem
+      }
     }
   }
 
@@ -574,6 +580,7 @@ body Boards {
       clock.ring("look", 7.0)
     } else if what == "second" {
       now = clock.now()
+      send self.see_recorder()
       for i in 0 to length(boards) - 1 {
         if boards[i].here and not boards[i].mute and now - boards[i].heard_at > long_patience {
           // Maybe it restarted, and then nobody tells us.
@@ -680,7 +687,62 @@ body Boards {
     emit redraw()
   }
 
+  // Does the Recorder still write? If it stopped, write down what came since.
+  on see_recorder() {
+    last = to_whole(files.read("records/alive") else "0") else 0
+    writes = clock.now() - last < 60000
+    if recorded and not writes {
+      since = last + clock.local() - clock.now() - 2000
+      for board in boards {
+        rows = [] of text
+        for line in board.lines {
+          if line.at > since {
+            add "{line.run} {line.number} {line.at} {line.words}\n" to rows
+          }
+        }
+        files.append(file_of(board.name), join(rows, "")) else { }
+      }
+    }
+    set recorded = writes
+  }
+
   on begin() {
+    send self.see_recorder()
+    // What the Recorder heard while we were closed, also from boards that aren't here any more.
+    for line in split(files.read("records/boards.txt") else "", "\n") {
+      p = split(line, "\t")
+      if length(p) == 4 {
+        seen = to_whole(p[3]) else 0
+        if clock.now() - seen < keep_for {
+          add Board {
+            name = p[0],
+            address = p[1],
+            family = p[2],
+            mute = false,
+            wide = 0,
+            looked = 0,
+            here = false,
+            asked_at = 0,
+            heard_at = seen,
+            news = "Not here right now",
+            labels = [] of text,
+            values = [] of text,
+            lines = load(p[0]),
+            tracks = load_tracks(p[0]),
+            eye = "",
+            size = 640,
+            auto = true,
+            night = false,
+            exposure = 0,
+            glow = false,
+            live = false,
+            pairs = load_pairs(p[0]),
+            pair = -1,
+            wanted_at = 0,
+          } to boards
+        }
+      }
+    }
     near.family(family)
     near.search()
     clock.ring("look", 7.0)
@@ -694,6 +756,7 @@ body Boards {
           if chosen < 0 or chosen == i {
             set boards[i].lines = [] of Line
             files.remove(file_of(boards[i].name)) else { }
+            files.remove("records/{file_of(boards[i].name)}") else { }
           }
         }
       }
@@ -1133,18 +1196,62 @@ fn file_day(at: whole) -> text {
   return "{d.year}-{part("{100 + d.month}", 1, 2)}-{part("{100 + d.day}", 1, 2)}"
 }
 
+// The rows of two files, by when they are from: what the Recorder of the Core wrote down, and what we wrote ourselves while there was
+// none. "which" is the word of a row that says when.
+fn both(name: text, which: whole) -> list of text {
+  a = split(files.read("records/{name}") else "", "\n")
+  b = split(files.read(name) else "", "\n")
+  if length(b) < 2 {
+    return a
+  } else if length(a) < 2 {
+    return b
+  }
+  out = [] of text
+  i = 0
+  for row in b {
+    at = when_of(row, which)
+    if at > 0 {
+      while i < length(a) and when_of(a[min(i, length(a) - 1)], which) <= at {
+        add a[i] to out
+        set i = i + 1
+      }
+      add row to out
+    }
+  }
+  while i < length(a) {
+    add a[i] to out
+    set i = i + 1
+  }
+  return out
+}
+
+fn when_of(row: text, which: whole) -> whole {
+  p = split(part(row, 0, 60), " ")
+  if length(p) <= which {
+    return 0
+  }
+  return to_whole(p[which]) else 0
+}
+
 fn load(name: text) -> list of Line {
   out = [] of Line
-  all = split(files.read(file_of(name)) else "", "\n")
-  for i in max(0, length(all) - 1500) to length(all) - 1 {
+  all = both(file_of(name), 2)
+  // When we have a line from, because both may have written it down.
+  had = table of text to whole
+  for i in max(0, length(all) - 12000) to length(all) - 1 {
     p = split(all[i], " ")
     if length(p) > 3 {
-      add Line {
-        run = to_whole(p[0]) else 0,
-        number = to_whole(p[1]) else 0,
-        at = to_whole(p[2]) else 0,
-        words = part(all[i], length(p[0]) + length(p[1]) + length(p[2]) + 3, length(all[i])),
-      } to out
+      at = to_whole(p[2]) else 0
+      key = "{p[0]} {p[1]}"
+      if abs(at - (had[key] else 0)) > 600000 {
+        set had[key] = at
+        add Line {
+          run = to_whole(p[0]) else 0,
+          number = to_whole(p[1]) else 0,
+          at = at,
+          words = part(all[i], length(p[0]) + length(p[1]) + length(p[2]) + 3, length(all[i])),
+        } to out
+      }
     }
   }
   return out
@@ -1298,14 +1405,22 @@ fn numbers_of(name: text) -> text {
 
 fn load_tracks(name: text) -> list of Track {
   out = [] of Track
-  all = split(files.read(numbers_of(name)) else "", "\n")
+  own = split(files.read(numbers_of(name)) else "", "\n")
   kept = [] of text
-  for line in all {
+  for line in own {
+    if clock.now() - when_of(line, 0) < keep_for {
+      add line to kept
+    }
+  }
+  if length(own) - length(kept) > 200 {
+    // The old ones go.
+    files.save(numbers_of(name), "{join(kept, "\n")}\n") else { }
+  }
+  for line in both(numbers_of(name), 0) {
     p = split(line, " ")
     if length(p) > 2 {
       at = to_whole(p[0]) else 0
       if clock.now() - at < keep_for {
-        add line to kept
         label = after_col(line, length(p[0]) + length(p[1]) + 2)
         which = -1
         for i in 0 to length(out) - 1 {
@@ -1317,14 +1432,17 @@ fn load_tracks(name: text) -> list of Track {
           set which = length(out)
           add Track { label = label, at = [] of whole, value = [] of real } to out
         }
-        add at to out[which].at
-        add to_real(p[1]) else 0.0 to out[which].value
+        count = length(out[which].at)
+        before = 0
+        if count > 0 {
+          set before = out[which].at[count - 1]
+        }
+        if at - before > 50000 {
+          add at to out[which].at
+          add to_real(p[1]) else 0.0 to out[which].value
+        }
       }
     }
-  }
-  if length(all) - length(kept) > 200 {
-    // The old ones go.
-    files.save(numbers_of(name), "{join(kept, "\n")}\n") else { }
   }
   return out
 }

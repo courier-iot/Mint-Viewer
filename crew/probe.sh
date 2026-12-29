@@ -48,7 +48,7 @@ done
 for name in ears.py makers.txt start.sh; do
   [ -e "$name" ] && [ -e "$crew/$name" ] && ! cmp -s "$crew/$name" "$name" && echo "missing $name"
 done
-for name in doctor_moon house_server shield drones ears.py makers.txt start.sh; do
+for name in doctor_moon house_server shield drones recorder ears.py makers.txt start.sh; do
   [ -e "$name" ] || echo "missing $name"
 done
 [ -f shield.txt ] && sed 's/^/know /' shield.txt
@@ -57,7 +57,7 @@ done
 [ -f boards.txt ] && sed 's/^/drone /' boards.txt
 [ -f watch.txt ] && sed 's/^/watch /' watch.txt
 [ -f shield.log ] && tail -n 200 shield.log | sed 's/^/seen /'
-for log in moon.log core_keeps.log drones.log; do
+for log in moon.log core_keeps.log drones.log recorder.log; do
   [ -f "$log" ] && tail -n 150 "$log"
 done | sort -s -k1,2 | tail -n 200 | sed 's/^/log /'
 echo end

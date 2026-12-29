@@ -1,4 +1,4 @@
-# Mint Viewer (v1.6.1)
+# Mint Viewer (v1.7.0)
 
 Your ESP32 boards, Doctor Moon and the shield of your home, in one window on Linux Mint. Made in
 [Perigree](https://github.com/courier-iot/Perigree).
@@ -15,6 +15,8 @@ Your ESP32 boards, Doctor Moon and the shield of your home, in one window on Lin
 - **Drones**: visit your boards over the Wi-Fi, keep sealed copies of their programs, and bring one back if a board lost it. The boards need
   programs made with Perigree v0.62.5 or later, with `wifi.updates` and the code STAR-2077 or MOON-4185, as in the examples. For other codes, write them into
   `~/doctor-moon/boards_code.txt`, one in each line
+- **Recorder**: writes down what the boards say and how their numbers go, also while the window is closed. The window reads it when
+  you open it
 - **Shield**: learns for 24 hours what is normal in your network. Then it warns about new devices, a router that isn't
   yours and programs that suddenly let others connect. It only warns, it never blocks anything. It also finds out what
   your devices are, and shows who was there when over the last week
@@ -54,11 +56,12 @@ the internet.
 
 | What | Where |
 | --- | --- |
-| Logs of the boards | `~/.local/share/mint-viewer/log <board>.txt` |
+| Logs and numbers of the boards | `~/doctor-moon/records` |
+| The same from before v1.7.0, or while no Recorder runs, and the night pictures | `~/.local/share/mint-viewer` |
 | Programs, logs, devices and what the shield knows | `~/doctor-moon` |
 | The app itself | `/opt/mint-viewer` |
 
-Removing the app doesn't touch the first two, and Doctor Moon stays on duty. To end that, click **Stop** on its page
+Removing the app doesn't touch the first three, and Doctor Moon stays on duty. To end that, click **Stop** on its page
 before.
 
 ## Make it yourself

@@ -1,0 +1,426 @@
+// The Recorder. It writes down what the boards say and how their numbers go, also when Mint Viewer is closed. Mint Viewer
+// reads it from here. It never asks for pictures.
+//
+//   records/boards.txt          the boards that it knows: name, address, family, and when it last heard each
+//   records/log <name>.txt      the lines of a board: its run, the number of the line, when, and the words
+//   records/numbers <name>.txt  its numbers, one for each minute, of the last 24 hours
+//   records/alive               when it last looked, so that Mint Viewer knows that it needn't write itself
+use "parts/notes.peri"
+dock near, clock, files
+
+shape Last {
+  run: whole
+  number: whole
+  at: whole
+  words: text
+}
+
+shape Board {
+  name: text
+  address: text
+  family: text
+  // It only answers that it is there, because it shows no numbers.
+  mute: truth
+  here: truth
+  asked_at: whole
+  heard_at: whole
+  // Its newest lines, to leave out what it tells twice.
+  lines: list of Last
+  // When we last wrote down each of its numbers.
+  noted: table of text to whole
+}
+
+// How long to wait for a board that we join, and for one that says nothing, in milliseconds.
+patience = 12000
+long_patience = 34000
+// The families that boards can be in: those that show numbers, the example Camera, and all that take updates.
+numbers = "board logs"
+cameras = "my camera"
+all_boards = "Perigree boards"
+// How long numbers are kept, in milliseconds, and how large a log can get, in bytes.
+keep_for = 86400000
+most = 4000000
+
+body Recorder {
+  boards = [] of Board
+  family = numbers
+  trouble = ""
+
+  on begin() {
+    files.make_folder("records") else { }
+    for line in split(files.read("records/boards.txt") else "", "\n") {
+      p = split(line, "\t")
+      if length(p) == 4 {
+        seen = to_whole(p[3]) else 0
+        // After a month it's gone for good.
+        if clock.now() - seen < 30 * keep_for {
+          send self.add_board(p[0], p[1], p[2], seen)
+        }
+      }
+    }
+    near.family(family)
+    near.search()
+    clock.ring("look", 7.0)
+    clock.ring("second", 1.0)
+    clock.ring("minute", 5.0)
+    clock.ring("hour", 60.0)
+    write_down("recorder", "I write down what the boards say")
+  }
+
+  on add_board(name: text, address: text, kin: text, seen: whole) {
+    if place_of(boards, name) < 0 {
+      add Board {
+        name = name,
+        address = address,
+        family = kin,
+        mute = false,
+        here = false,
+        asked_at = 0,
+        heard_at = seen,
+        lines = last_lines(name),
+        noted = table of text to whole,
+      } to boards
+    }
+  }
+
+  // ---- who is there, and joining them ----
+
+  on found(room: text, address: text) {
+    for i in 0 to length(boards) - 1 {
+      if boards[i].address == address and boards[i].name != room and clock.now() - boards[i].heard_at > 10000 {
+        // It has another name now. Whoever knocks for the old one would throw out the new one.
+        set boards[i].address = ""
+        set boards[i].here = false
+      }
+    }
+    at = place_of(boards, room)
+    if at < 0 {
+      send self.add_board(room, address, family, 0)
+      send self.join_name(room)
+    } else if boards[at].family != family and family != all_boards {
+      // It is in both, and there we get more.
+      set boards[at].family = family
+      set boards[at].address = address
+      set boards[at].mute = false
+      send self.join_all()
+    } else if boards[at].family != family {
+      if boards[at].address == "" {
+        set boards[at].address = address
+      }
+    } else if boards[at].address != address {
+      if not boards[at].here or clock.now() - boards[at].heard_at >= 6000 {
+        set boards[at].address = address
+        send self.join_all()
+      }
+    } else {
+      quiet = clock.now() - boards[at].heard_at
+      if clock.now() - boards[at].asked_at > patience and (not boards[at].here or quiet > 6000 and not boards[at].mute) {
+        send self.join(at)
+      }
+    }
+  }
+
+  // From the start. Someone who is there twice would get another name the second time.
+  on join_all() {
+    near.leave()
+    for i in 0 to length(boards) - 1 {
+      set boards[i].here = false
+      send self.join(i)
+    }
+  }
+
+  on join_name(name: text) {
+    send self.join(place_of(boards, name))
+  }
+
+  on join(i: whole) {
+    if i < 0 or i >= length(boards) {
+      return
+    }
+    if boards[i].address == "" {
+      return
+    }
+    set boards[i].asked_at = clock.now()
+    // Each family has a key of its own.
+    near.family(boards[i].family)
+    if boards[i].family == cameras {
+      near.visit(boards[i].address, "Recorder", "MOON-4185")
+    } else {
+      near.visit(boards[i].address, "Recorder", "STAR-2077")
+    }
+    near.family(family)
+  }
+
+  on met(who: text) {
+    at = place_of(boards, who)
+    if at >= 0 {
+      set boards[at].here = true
+      set boards[at].heard_at = clock.now()
+      if boards[at].family == all_boards {
+        near.tell(who, "watch")
+      }
+    }
+  }
+
+  on gone(who: text) {
+    at = place_of(boards, who)
+    if at >= 0 {
+      set boards[at].here = false
+    }
+  }
+
+  on failed(why: text) {
+    last = -1
+    if has(why, "code") {
+      for i in 0 to length(boards) - 1 {
+        if not boards[i].here {
+          if last < 0 {
+            set last = i
+          } else if boards[i].asked_at > boards[last].asked_at {
+            set last = i
+          }
+        }
+      }
+    }
+    if last >= 0 {
+      // It has another code than ours, so leave it alone for ten minutes.
+      set boards[last].asked_at = clock.now() + 600000
+    }
+  }
+
+  on rang(what: text) {
+    now = clock.now()
+    if what == "look" {
+      if family == numbers {
+        set family = cameras
+      } else if family == cameras {
+        set family = all_boards
+      } else {
+        set family = numbers
+      }
+      near.family(family)
+      near.search()
+      clock.ring("look", 7.0)
+    } else if what == "second" {
+      for i in 0 to length(boards) - 1 {
+        if boards[i].here and not boards[i].mute and now - boards[i].heard_at > long_patience {
+          set boards[i].here = false
+        }
+        // One that has been away for long is found again when it comes back, so don't knock all day.
+        wait_ = patience
+        if now - boards[i].heard_at > 600000 {
+          set wait_ = 60000
+        }
+        if not boards[i].here and now - boards[i].asked_at > wait_ {
+          send self.join(i)
+        }
+      }
+      clock.ring("second", 1.0)
+    } else if what == "minute" {
+      send self.keep_boards()
+      clock.ring("minute", 20.0)
+    } else if what == "hour" {
+      send self.tidy()
+      clock.ring("hour", 3600.0)
+    }
+  }
+
+  // ---- what they say ----
+
+  on heard(who: text, words: text) {
+    at = place_of(boards, who)
+    if at < 0 {
+      return
+    }
+    set boards[at].heard_at = clock.now()
+    set boards[at].mute = starts(words, "board ")
+    p = split(words, " ")
+    if boards[at].family == cameras {
+      if p[0] == "state" and length(p) == 3 {
+        send self.track(at, "Wi-Fi strength", p[1])
+      } else if p[0] == "kept" and length(p) == 2 {
+        send self.note(at, "Photo {p[1]} is on its card")
+      } else if p[0] == "trouble" {
+        send self.note(at, "Problem: {part(words, 8, length(words))}")
+      }
+    } else if starts(words, "fact ") and has(words, "=") {
+      label = split(part(words, 5, length(words)), "=")[0]
+      if label != "Controls" {
+        send self.track(at, label, part(words, 6 + length(label), length(words)))
+      }
+    } else if p[0] == "log" and length(p) > 4 {
+      start = length(p[0]) + length(p[1]) + length(p[2]) + length(p[3]) + 4
+      send self.keep(at, Last {
+        run = to_whole(p[1]) else 0,
+        number = to_whole(p[2]) else 0,
+        at = clock.local() - (to_whole(p[3]) else 0) * 1000,
+        words = replace(part(words, start, length(words)), "\n", " "),
+      })
+    }
+  }
+
+  on note(at: whole, words: text) {
+    send self.keep(at, Last { run = 0, number = clock.now(), at = clock.local(), words = words })
+  }
+
+  // A board tells its last lines each time that we join, so leave out those that we have.
+  on keep(at: whole, line: Last) {
+    for one in boards[at].lines {
+      if one.run == line.run and one.number == line.number and abs(one.at - line.at) < 600000 {
+        return
+      }
+      if one.words == line.words and abs(one.at - line.at) < 2000 {
+        return
+      }
+    }
+    add line to boards[at].lines
+    if length(boards[at].lines) > 60 {
+      remove boards[at].lines[0]
+    }
+    files.append("records/log {file_name(boards[at].name)}", "{line.run} {line.number} {line.at} {line.words}\n") else problem {
+      send self.complain(problem)
+    }
+  }
+
+  // One for each minute.
+  on track(at: whole, label: text, value: text) {
+    if not has_number(value) {
+      return
+    }
+    number = number_in(value)
+    now = clock.now()
+    if now - (boards[at].noted[label] else 0) < 55000 {
+      return
+    }
+    set boards[at].noted[label] = now
+    files.append("records/numbers {file_name(boards[at].name)}", "{now} {number} {label}\n") else problem {
+      send self.complain(problem)
+    }
+  }
+
+  // Say it once, not with each line.
+  on complain(problem: text) {
+    if trouble != problem {
+      set trouble = problem
+      write_down("recorder", "I can't write it down: {problem}")
+    }
+  }
+
+  // ---- keeping it small ----
+
+  on keep_boards() {
+    out = [] of text
+    for b in boards {
+      if b.heard_at > 0 {
+        add "{b.name}\t{b.address}\t{b.family}\t{b.heard_at}" to out
+      }
+    }
+    files.save("records/boards.new", "{join(out, "\n")}\n") else { }
+    files.move("records/boards.new", "records/boards.txt") else { }
+    files.save("records/alive.new", "{clock.now()}") else problem {
+      send self.complain(problem)
+    }
+    files.move("records/alive.new", "records/alive") else { }
+  }
+
+  on tidy() {
+    for b in boards {
+      path = "records/numbers {file_name(b.name)}"
+      rows = split(files.read(path) else "", "\n")
+      young = [] of text
+      for row in rows {
+        if clock.now() - (to_whole(split(row, " ")[0]) else 0) < keep_for {
+          add row to young
+        }
+      }
+      if length(rows) - length(young) > 200 {
+        send self.replace_file(path, young)
+      }
+      log = "records/log {file_name(b.name)}"
+      if files.size(log) > most {
+        // The older half goes.
+        all = split(files.read(log) else "", "\n")
+        newer = [] of text
+        for i in length(all) / 2 to length(all) - 1 {
+          if all[i] != "" {
+            add all[i] to newer
+          }
+        }
+        send self.replace_file(log, newer)
+      }
+    }
+  }
+
+  on replace_file(path: text, rows: list of text) {
+    if length(rows) == 0 {
+      files.remove(path) else { }
+      return
+    }
+    files.save("records/tidy.new", "{join(rows, "\n")}\n") else {
+      return
+    }
+    files.move("records/tidy.new", path) else { }
+  }
+}
+
+fn place_of(boards: list of Board, name: text) -> whole {
+  for i in 0 to length(boards) - 1 {
+    if boards[i].name == name {
+      return i
+    }
+  }
+  return -1
+}
+
+fn file_name(name: text) -> text {
+  return "{replace(replace(name, "/", "-"), ".", "-")}.txt"
+}
+
+fn has_number(value: text) -> truth {
+  first = part(value, 0, 1)
+  if first == "-" {
+    set first = part(value, 1, 2)
+  }
+  return first != "" and has("0123456789", first)
+}
+
+// The number that a value begins with: 27.4 of "27.4/s".
+fn number_in(value: text) -> real {
+  n = 0
+  all = letters(value)
+  while n < length(all) {
+    if not has("0123456789.", all[n]) and (n > 0 or all[n] != "-") {
+      stop
+    }
+    set n = n + 1
+  }
+  return to_real(part(value, 0, n)) else 0.0
+}
+
+fn last_lines(name: text) -> list of Last {
+  out = [] of Last
+  all = split(files.read("records/log {file_name(name)}") else "", "\n")
+  for i in max(0, length(all) - 61) to length(all) - 1 {
+    p = split(all[i], " ")
+    if length(p) > 3 {
+      add Last {
+        run = to_whole(p[0]) else 0,
+        number = to_whole(p[1]) else 0,
+        at = to_whole(p[2]) else 0,
+        words = part(all[i], length(p[0]) + length(p[1]) + length(p[2]) + 3, length(all[i])),
+      } to out
+    }
+  }
+  return out
+}
+
+mission {
+  recorder = launch Recorder
+  link near.found -> recorder.found
+  link near.joined -> recorder.met
+  link near.left -> recorder.gone
+  link near.failed -> recorder.failed
+  link near.heard -> recorder.heard
+  link clock.rang -> recorder.rang
+  send recorder.begin()
+}

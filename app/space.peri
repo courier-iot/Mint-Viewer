@@ -930,6 +930,8 @@ fn ward_name(name: text) -> text {
     return "House backup"
   } else if name == "shield" {
     return "Shield"
+  } else if name == "recorder" {
+    return "Recorder"
   }
   return name
 }

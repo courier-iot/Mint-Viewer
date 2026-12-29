@@ -5,4 +5,6 @@ here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 to="${XDG_DATA_HOME:-$HOME/.local/share}/mint-viewer"
 mkdir -p "$to" && cd "$to" || exit 1
 ln -sfn "$here/crew" crew
+# What the Recorder writes down while this window is closed.
+[ -e records ] && [ ! -L records ] || ln -sfn "$HOME/doctor-moon/records" records
 exec "$here/viewer" "$@"
